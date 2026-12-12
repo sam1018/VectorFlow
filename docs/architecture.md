@@ -448,10 +448,10 @@ Built: the application around the engine. `npm run dev` starts it.
 **Deviations and what is not built.**
 
 - *Cancellation* terminates the worker instead of asking the engine to stop, which was the plan's fallback. Traces take under two seconds, so nothing worth keeping is lost. The engine is still one synchronous call, and there is no cache of intermediate stages: every change reruns the whole pipeline.
-- *Undo and redo* are not built.
+- *Undo and redo* were not built in this milestone. They were added afterwards; see "After v1".
 - *Quality levels* (Fast Preview, Balanced, Maximum) are not built; there is one behaviour.
 - *Shapes cannot be selected by clicking the canvas*, only from the list, and cannot be renamed or reordered.
-- *Inspector changes are lost on the next trace*, because shape identity does not survive one. The interface does not yet warn about this.
+- *Inspector changes are lost on the next trace*, because shape identity does not survive one. At this milestone the interface did not warn about it; it now does, and undo recovers them (see "After v1").
 - *The shapes list is not virtualized.* It is fine at a few hundred shapes and will be slow at several thousand.
 - *Narrow screens* get a stacked layout that works but is not designed for touch.
 - *Not checked in other browsers.* Only Chromium was tested.
@@ -536,4 +536,22 @@ Output quality was unchanged by this. The plan's targets were stated for 1024×1
 
 ### Where v1 stands
 
-All six milestones are done. Deferred from the start and still not built: centreline line art, AI assistance, renaming and reordering shapes, semantic grouping. Planned and dropped or not reached, each noted under its milestone: undo and redo, quality levels, general stacking, a crossing check between fitted edges, selecting shapes by clicking the canvas, a difference view, and testing in browsers other than Chromium. The largest weakness in the evidence is the test set: thirteen synthetic cases and four real images, three of which cannot be published.
+All six milestones are done. Deferred from the start and still not built: centreline line art, AI assistance, renaming and reordering shapes, semantic grouping. Planned and dropped or not reached, each noted under its milestone: quality levels, general stacking, a crossing check between fitted edges, selecting shapes by clicking the canvas, a difference view, and testing in browsers other than Chromium. The largest weakness in the evidence is the test set: thirteen synthetic cases and four real images, three of which cannot be published.
+
+### After v1: undo, redo and shape-change warnings
+
+**Undo and redo.** The toolbar has Undo and Redo, also on Ctrl+Z and Ctrl+Shift+Z (or Ctrl+Y), with ⌘ on a Mac. They work wherever the focus is, sliders included.
+
+- A step is one change to the picture: a finished trace after settings were moved, a shape hidden, shown or recoloured, the background hidden or shown, or a snapshot brought back. Several slider movements that end in one trace are one step, and a drag in the colour picker is one step.
+- Each step keeps the whole result, so stepping back or forward shows it at once without tracing again. Up to 50 steps are kept per image; opening another image clears them.
+- If a setting has been moved but its trace was cancelled, failed or is still running, undo puts the settings back to match the picture on screen.
+- Zoom, pan, the comparison view and export options are not part of history.
+
+**Warnings about shape changes.** A trace builds its shapes from scratch, so changes made in the shapes list cannot be carried across one. That used to happen silently. Now:
+
+- While any shape has been changed, a note at the top of the controls says how many, and that changing a setting will trace again and remove them.
+- After a trace that removed some, the status line says how many and offers Undo, which brings back both the changes and the settings they were made under.
+
+Matching shapes across traces, so that changes could survive one, is still not attempted.
+
+**Verification.** Three browser tests: undo and redo of a settings change by button and by keyboard, restoring both picture and slider; the warning before and the notice after a retrace, with Undo restoring the changed shape; and undo of a setting whose trace had not finished.

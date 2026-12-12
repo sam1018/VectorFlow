@@ -207,6 +207,76 @@ describe('studio', () => {
     expect(await zoomLabel()).not.toBe('125%')
   }, TIMEOUT)
 
+  it('undoes and redoes a change of settings without tracing again', async () => {
+    const toolbar = page.getByRole('banner')
+    // Start from a fresh trace with no shape changes.
+    await expectNewOutput(() => page.getByLabel('Preset').selectOption('flat-logo'))
+    await expectNewOutput(() => page.getByLabel('Preset').selectOption('balanced'))
+    const original = await shownSvg()
+    expect(await toolbar.getByRole('button', { name: 'Redo' }).isDisabled()).toBe(true)
+
+    const changed = await expectNewOutput(() => slider('Tolerance').fill('1.5'))
+    await toolbar.getByRole('button', { name: 'Undo' }).click()
+    await expect.poll(shownSvg, { timeout: 10_000 }).toBe(original)
+    expect(await slider('Tolerance').inputValue()).toBe('0.4')
+
+    await toolbar.getByRole('button', { name: 'Redo' }).click()
+    await expect.poll(shownSvg, { timeout: 10_000 }).toBe(changed)
+    expect(await slider('Tolerance').inputValue()).toBe('1.5')
+    expect(await toolbar.getByRole('button', { name: 'Redo' }).isDisabled()).toBe(true)
+
+    // The keyboard does the same, even with a slider focused.
+    await slider('Tolerance').focus()
+    await page.keyboard.press('Control+z')
+    await expect.poll(shownSvg, { timeout: 10_000 }).toBe(original)
+    await page.keyboard.press('Control+Shift+z')
+    await expect.poll(shownSvg, { timeout: 10_000 }).toBe(changed)
+    await page.keyboard.press('Control+z')
+    await expect.poll(shownSvg, { timeout: 10_000 }).toBe(original)
+  }, TIMEOUT)
+
+  it('warns before and after a retrace removes shape changes, and undo brings them back', async () => {
+    const firstShape = page.getByRole('checkbox', { name: /^Show Shape/ }).first()
+    const warning = page.getByRole('note')
+    expect(await warning.count()).toBe(0)
+
+    const edited = await expectNewOutput(() => firstShape.uncheck())
+    expect(await warning.innerText()).toContain('You have changed 1 shape')
+    expect(await warning.innerText()).toContain('removes that change')
+
+    // Undo and redo cover shape changes too.
+    await page.keyboard.press('Control+z')
+    await expect.poll(() => firstShape.isChecked()).toBe(true)
+    await page.keyboard.press('Control+Shift+z')
+    await expect.poll(shownSvg, { timeout: 10_000 }).toBe(edited)
+
+    // Changing a setting traces again, which drops the change and says so.
+    await expectNewOutput(() => slider('Detail').fill('60'))
+    const status = page.getByRole('status')
+    await status.getByText('Tracing again removed 1 shape change.').waitFor()
+    expect(await warning.count()).toBe(0)
+    expect(await firstShape.isChecked()).toBe(true)
+
+    await status.getByRole('button', { name: 'Undo' }).click()
+    await expect.poll(shownSvg, { timeout: 10_000 }).toBe(edited)
+    expect(await firstShape.isChecked()).toBe(false)
+    expect(await slider('Detail').inputValue()).toBe('16')
+    // Leave no shape changes behind.
+    await page.keyboard.press('Control+z')
+    await expect.poll(() => firstShape.isChecked()).toBe(true)
+  }, TIMEOUT)
+
+  it('undoes a setting whose trace was cancelled, back to what is on screen', async () => {
+    const before = await shownSvg()
+    // Stop the change before its trace can finish.
+    await slider('Tolerance').fill('2.2')
+    await page.keyboard.press('Control+z')
+    expect(await slider('Tolerance').inputValue()).toBe('0.4')
+    await page.waitForTimeout(1200)
+    expect(await shownSvg()).toBe(before)
+    await page.getByRole('status').getByText(/Traced in/).waitFor()
+  }, TIMEOUT)
+
   it('reports how closely the vector matches the original', async () => {
     // Trace afresh, so that the hidden and recoloured shapes of earlier steps are gone.
     await expectNewOutput(() => page.getByLabel('Preset').selectOption('flat-logo'))

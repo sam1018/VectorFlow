@@ -32,8 +32,9 @@ All five stages exist in the engine.
 - X-Ray mode showing the actual paths, anchor points and control handles of the generated SVG.
 - Shape inspector, a quality report measured on the real export, and snapshots for comparing fidelity against complexity.
 - Readable or minified SVG export, by download or copy.
+- Undo and redo for settings and shape changes.
 
-Not built: centreline tracing for line art (thin lines come out as filled outlines), AI-assisted reconstruction, undo and redo.
+Not built: centreline tracing for line art (thin lines come out as filled outlines) and AI-assisted reconstruction.
 
 ## Stack
 

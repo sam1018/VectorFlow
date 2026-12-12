@@ -29,6 +29,20 @@ export interface Snapshot {
 
 const MAX_SNAPSHOTS = 8
 
+/** One step of history: everything needed to show a past state again without tracing. */
+export interface HistoryEntry {
+  params: Params
+  presetId: string
+  autoChoice: Recommendation | null
+  result: VectorResult
+  edits: Record<string, ShapeEdit>
+  hideBackground: boolean
+}
+
+const MAX_HISTORY = 50
+/** Changes of the same kind made within this many milliseconds are one step, such as dragging in a colour picker. */
+const COALESCE_WINDOW = 800
+
 /** The preset entry that lets the engine choose settings from the image. */
 export const AUTO = 'auto'
 
@@ -71,6 +85,13 @@ interface State {
   measuring: boolean
   exportOptions: ExportOptions
   snapshots: Snapshot[]
+  /** States that undo steps back through, oldest first, and those redo steps forward through. */
+  past: HistoryEntry[]
+  future: HistoryEntry[]
+  /** The state the picture on screen corresponds to. Null until the first trace. */
+  committed: HistoryEntry | null
+  /** How many shape changes the last trace removed. Shown once, with an offer to undo. */
+  lostEdits: number
 
   openFile(file: File): Promise<void>
   setParam<K extends keyof Params>(key: K, value: Params[K]): void
@@ -83,13 +104,72 @@ interface State {
   keepSnapshot(numbers: { anchors: number; shapes: number; bytes: number }): void
   restoreSnapshot(id: number): void
   removeSnapshot(id: number): void
+  setHideBackground(hide: boolean): void
+  undo(): void
+  redo(): void
 }
 
 const vectorizer = new Vectorizer()
 let timer: ReturnType<typeof setTimeout> | undefined
 let nextSnapshot = 1
 
-export const useStudio = create<State>((set, get) => ({
+let lastKey: string | undefined
+let lastCommit = 0
+
+/** True when a setting has been moved but the picture has not caught up: a trace is pending, running, cancelled or failed. */
+export function hasUncommittedChange(state: Pick<State, 'params' | 'committed'>): boolean {
+  return state.committed !== null && state.params !== state.committed.params
+}
+
+export const useStudio = create<State>((set, get) => {
+  const entryOf = (s: State): HistoryEntry => ({
+    params: s.params,
+    presetId: s.presetId,
+    autoChoice: s.autoChoice,
+    result: s.result!,
+    edits: s.edits,
+    hideBackground: s.hideBackground,
+  })
+  /**
+   * Applies a change that produces a new picture, and records the previous picture
+   * as an undo step. `key` names the kind of change so that a quick run of the same
+   * kind counts as one step.
+   */
+  const commit = (changes: Partial<State>, key?: string) => {
+    const previous = get().committed
+    const now = performance.now()
+    const merge = key !== undefined && key === lastKey && now - lastCommit < COALESCE_WINDOW
+    lastKey = key
+    lastCommit = now
+    set({
+      ...changes,
+      past: previous && !merge ? [...get().past, previous].slice(-MAX_HISTORY) : get().past,
+      future: [],
+    })
+    set({ committed: entryOf(get()) })
+  }
+  const show = (entry: HistoryEntry) => {
+    clearTimeout(timer)
+    vectorizer.cancel()
+    lastKey = undefined
+    set({
+      params: entry.params,
+      presetId: entry.presetId,
+      autoChoice: entry.autoChoice,
+      autoPending: false,
+      result: entry.result,
+      edits: entry.edits,
+      hideBackground: entry.hideBackground,
+      committed: entry,
+      status: 'done',
+      stage: null,
+      runError: null,
+      selected: null,
+      lostEdits: 0,
+    })
+  }
+
+  return {
   source: null,
   openError: null,
   params: PRESETS[0].params,
@@ -119,6 +199,10 @@ export const useStudio = create<State>((set, get) => ({
   measuring: false,
   exportOptions: DEFAULT_EXPORT,
   snapshots: [],
+  past: [],
+  future: [],
+  committed: null,
+  lostEdits: 0,
 
   async openFile(file) {
     try {
@@ -133,6 +217,11 @@ export const useStudio = create<State>((set, get) => ({
         selected: null,
         similarity: null,
         snapshots: [],
+        // History belongs to the image too.
+        past: [],
+        future: [],
+        committed: null,
+        lostEdits: 0,
         fitRequest: get().fitRequest + 1,
         // With Auto, a new image gets its own choice, even if the sliders were moved for the last one.
         ...(get().presetId === AUTO ? { autoPending: true, autoChoice: null } : {}),
@@ -172,11 +261,13 @@ export const useStudio = create<State>((set, get) => ({
     vectorizer
       .run(source.image, params, presetId === AUTO && autoPending, (stage) => set({ stage }))
       .then(({ result, choice }) => {
-        set({
+        commit({
           status: 'done',
           stage: null,
           result,
           elapsed: performance.now() - started,
+          // Shape changes cannot be carried over: the new trace has new shapes.
+          lostEdits: Object.keys(get().edits).length,
           edits: {},
           selected: null,
           // The sliders show what Auto chose, and can be moved from there.
@@ -201,7 +292,35 @@ export const useStudio = create<State>((set, get) => ({
 
   editShape(id, edit) {
     const edits = get().edits
-    set({ edits: { ...edits, [id]: { ...edits[id], ...edit } } })
+    commit({ edits: { ...edits, [id]: { ...edits[id], ...edit } }, lostEdits: 0 }, `shape:${id}:${Object.keys(edit).join()}`)
+  },
+
+  setHideBackground(hide) {
+    if (!get().result) set({ hideBackground: hide })
+    else commit({ hideBackground: hide, lostEdits: 0 })
+  },
+
+  undo() {
+    const state = get()
+    if (!state.committed) return
+    // A setting moved without a finished trace is the most recent thing to undo:
+    // put the settings back to match the picture that is showing.
+    if (hasUncommittedChange(state) || state.status === 'running') {
+      show(state.committed)
+      return
+    }
+    const previous = state.past[state.past.length - 1]
+    if (!previous) return
+    set({ past: state.past.slice(0, -1), future: [...state.future, state.committed] })
+    show(previous)
+  },
+
+  redo() {
+    const state = get()
+    const next = state.future[state.future.length - 1]
+    if (!next || !state.committed || hasUncommittedChange(state)) return
+    set({ future: state.future.slice(0, -1), past: [...state.past, state.committed] })
+    show(next)
   },
 
   keepSnapshot(numbers) {
@@ -229,7 +348,7 @@ export const useStudio = create<State>((set, get) => ({
     if (!snapshot) return
     clearTimeout(timer)
     vectorizer.cancel()
-    set({
+    commit({
       autoPending: false,
       params: snapshot.params,
       presetId: snapshot.presetId,
@@ -241,13 +360,15 @@ export const useStudio = create<State>((set, get) => ({
       stage: null,
       runError: null,
       selected: null,
+      lostEdits: 0,
     })
   },
 
   removeSnapshot(id) {
     set({ snapshots: get().snapshots.filter((s) => s.id !== id) })
   },
-}))
+  }
+})
 
 /** The settings a preset choice stands for, to tell whether the controls have been moved since. */
 export function baseline(presetId: string, autoChoice: Recommendation | null): { name: string; params: Params } {

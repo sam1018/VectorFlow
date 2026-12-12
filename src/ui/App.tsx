@@ -16,8 +16,18 @@ export function App() {
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
       const target = event.target as HTMLElement
-      if (target.closest('input, select, textarea') || event.metaKey || event.ctrlKey || event.altKey) return
       const state = useStudio.getState()
+      // Undo and redo work wherever the focus is, sliders included.
+      if ((event.metaKey || event.ctrlKey) && !event.altKey) {
+        const key = event.key.toLowerCase()
+        if (key === 'z' || key === 'y') {
+          event.preventDefault()
+          if (key === 'y' || event.shiftKey) state.redo()
+          else state.undo()
+        }
+        return
+      }
+      if (target.closest('input, select, textarea') || event.altKey) return
       if (!state.source) return
       if (event.key === '+' || event.key === '=') zoomBy(1.25)
       else if (event.key === '-') zoomBy(1 / 1.25)
@@ -87,6 +97,8 @@ function StatusBar() {
   const runError = useStudio((s) => s.runError)
   const openError = useStudio((s) => s.openError)
   const elapsed = useStudio((s) => s.elapsed)
+  const lostEdits = useStudio((s) => s.lostEdits)
+  const undo = useStudio((s) => s.undo)
   const hasResult = useStudio((s) => s.result !== null)
   const run = useStudio((s) => s.run)
   const cancel = useStudio((s) => s.cancel)
@@ -130,6 +142,17 @@ function StatusBar() {
         <span>Cancelled.{hasResult ? ' The previous result is still shown.' : ''}</span>
         <button className={action} onClick={run}>
           Trace again
+        </button>
+      </>
+    )
+  } else if (status === 'done' && lostEdits > 0) {
+    content = (
+      <>
+        <span>
+          Traced in {(elapsed / 1000).toFixed(2)} s. Tracing again removed {lostEdits === 1 ? '1 shape change' : `${lostEdits} shape changes`}.
+        </span>
+        <button className={action} onClick={undo}>
+          Undo
         </button>
       </>
     )

@@ -9,7 +9,8 @@ export function Controls() {
   const hideBackground = useStudio((s) => s.hideBackground)
   const setParam = useStudio((s) => s.setParam)
   const applyPreset = useStudio((s) => s.applyPreset)
-  const set = useStudio((s) => s.set)
+  const setHideBackground = useStudio((s) => s.setHideBackground)
+  const editCount = useStudio((s) => Object.keys(s.edits).length)
 
   const autoChoice = useStudio((s) => s.autoChoice)
   const hasImage = useStudio((s) => s.source !== null)
@@ -29,6 +30,12 @@ export function Controls() {
 
   return (
     <aside className="scroll-thin flex w-72 shrink-0 flex-col overflow-y-auto border-r border-line bg-panel max-md:w-full max-md:overflow-visible max-md:border-r-0 max-md:border-t">
+      {editCount > 0 && (
+        <p role="note" className="border-b border-line bg-raised px-3 py-2.5">
+          You have changed {editCount === 1 ? '1 shape' : `${editCount} shapes`} in the list on the right. Changing a setting here traces the image
+          again and removes {editCount === 1 ? 'that change' : 'those changes'}. Undo brings {editCount === 1 ? 'it' : 'them'} back.
+        </p>
+      )}
       <Section title="Preset">
         <select
           value={presetId}
@@ -160,7 +167,7 @@ export function Controls() {
           format={(v) => (v === 0 ? 'Off' : `${v.toFixed(2)} px`)}
           onChange={(v) => setParam('seamGuard', v)}
         />
-        <Toggle label="Hide background" checked={hideBackground} onChange={(on) => set({ hideBackground: on })} />
+        <Toggle label="Hide background" checked={hideBackground} onChange={setHideBackground} />
       </Section>
     </aside>
   )

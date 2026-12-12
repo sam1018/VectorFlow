@@ -1,6 +1,6 @@
 import { useMemo, useState } from 'react'
 import { exportSvg } from '../../export/exportSvg'
-import { applyEdits, useStudio, type CompareMode } from '../store'
+import { applyEdits, hasUncommittedChange, useStudio, type CompareMode } from '../store'
 import { fitToView, zoomBy, zoomTo } from '../view'
 import { downloadText, ExportDialog, svgFilename } from './ExportDialog'
 
@@ -28,6 +28,10 @@ export function Toolbar({ onChoose }: { onChoose(): void }) {
   const ready = source !== null
 
   const exportOptions = useStudio((s) => s.exportOptions)
+  const undo = useStudio((s) => s.undo)
+  const redo = useStudio((s) => s.redo)
+  const canUndo = useStudio((s) => s.past.length > 0 || hasUncommittedChange(s))
+  const canRedo = useStudio((s) => s.future.length > 0 && !hasUncommittedChange(s))
   const [exporting, setExporting] = useState(false)
   const doc = useMemo(() => (result ? applyEdits(result.doc, edits, hideBackground) : null), [result, edits, hideBackground])
   // One click saves with the options last chosen in the export dialog.
@@ -41,6 +45,12 @@ export function Toolbar({ onChoose }: { onChoose(): void }) {
       <span className="mr-2 font-semibold tracking-tight">VectorFlow Studio</span>
       <button className={button} onClick={onChoose}>
         Open image
+      </button>
+      <button className={button} disabled={!canUndo} onClick={undo} title="Undo (Ctrl+Z or ⌘Z)">
+        Undo
+      </button>
+      <button className={button} disabled={!canRedo} onClick={redo} title="Redo (Ctrl+Shift+Z or ⇧⌘Z)">
+        Redo
       </button>
 
       <div className="mx-2 h-5 w-px bg-line" />

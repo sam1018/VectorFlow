@@ -28,12 +28,18 @@ export type Segment =
   | { t: 'C'; x1: number; y1: number; x2: number; y2: number; x: number; y: number }
 
 /**
- * A closed loop. The last segment ends on `start`, so the number of anchor points
- * equals `segs.length`.
+ * A run of segments from `start`.
+ *
+ * In a filled shape it is a closed loop: the last segment ends on `start`, so the
+ * number of anchor points equals `segs.length`. In a stroked shape it is a
+ * centreline, which may be open (`closed` is false), with one more anchor than it
+ * has segments.
  */
 export interface Subpath {
   start: Point
   segs: Segment[]
+  /** Absent means closed. */
+  closed?: boolean
 }
 
 export interface GradientStop {
@@ -53,8 +59,16 @@ export interface Shape {
   /** Stable within one run. */
   id: string
   fill: Fill
-  /** The first subpath is the outer loop, the rest are holes (even-odd fill). */
+  /**
+   * For a filled shape: the first subpath is the outer loop, the rest are holes
+   * (even-odd fill). For a stroked shape: its centrelines.
+   */
   subpaths: Subpath[]
+  /**
+   * Present when the shape is a line drawn as a stroke along `subpaths`, in the
+   * colour of `fill`, with round ends and joins. `width` is in document units.
+   */
+  stroke?: { width: number }
   role: 'artwork' | 'background'
   visible: boolean
   /** True when no clean fill model fitted and a fallback was used. */

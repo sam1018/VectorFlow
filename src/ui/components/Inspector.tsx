@@ -93,6 +93,7 @@ export function Inspector() {
             <Row label="Shapes" value={stats.shapes.toLocaleString()} />
             <Row label="Paths" value={stats.subpaths.toLocaleString()} />
             <Row label="Gradients" value={stats.gradients.toLocaleString()} />
+            <Row label="Strokes" value={stats.strokes.toLocaleString()} />
             <Row label="Flat colours" value={stats.flatColors.toLocaleString()} />
             <Row label="SVG size" value={formatBytes(stats.bytes)} />
             <Row label="Time" value={`${(elapsed / 1000).toFixed(2)} s`} />
@@ -161,7 +162,7 @@ export function Inspector() {
               <ShapeRow
                 key={shape.id}
                 shape={shape}
-                name={shape.role === 'background' ? 'Background' : `Shape ${doc.shapes.length - index}`}
+                name={shape.role === 'background' ? 'Background' : `${shape.stroke ? 'Line' : 'Shape'} ${doc.shapes.length - index}`}
                 gradient={shape.fill.kind === 'gradient' ? doc.gradients[shape.fill.ref] : null}
                 selected={selected === shape.id}
                 onSelect={() => set({ selected: selected === shape.id ? null : shape.id })}
@@ -212,7 +213,7 @@ function ShapeRow(props: {
   onColor(color: RGBA): void
 }) {
   const { shape, gradient } = props
-  const anchors = shape.subpaths.reduce((sum, sub) => sum + sub.segs.length, 0)
+  const anchors = shape.subpaths.reduce((sum, sub) => sum + sub.segs.length + (sub.closed === false ? 1 : 0), 0)
   const flat = shape.fill.kind === 'flat' ? shape.fill.color : null
   return (
     <li className={props.selected ? 'bg-raised' : 'hover:bg-raised/50'}>
@@ -249,9 +250,15 @@ function ShapeRow(props: {
               {gradient.kind === 'linear' ? 'Linear' : 'Radial'} gradient, {gradient.stops.length} stops
             </span>
           )}
-          <span>
-            {anchors} anchors, {shape.subpaths.length === 1 ? 'no holes' : `${shape.subpaths.length - 1} holes`}
-          </span>
+          {shape.stroke ? (
+            <span>
+              Stroke {shape.stroke.width.toFixed(1)} px wide, {anchors} anchors on {shape.subpaths.length === 1 ? '1 line' : `${shape.subpaths.length} lines`}
+            </span>
+          ) : (
+            <span>
+              {anchors} anchors, {shape.subpaths.length === 1 ? 'no holes' : `${shape.subpaths.length - 1} holes`}
+            </span>
+          )}
           {shape.approximated && <span>No fill fits this shape well; the nearest flat colour is used.</span>}
         </div>
       )}

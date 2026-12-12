@@ -1,0 +1,11 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="256" height="256" viewBox="0 0 256 256">
+  <rect width="256" height="256" fill="#ffffff"/>
+  <g fill="none" stroke="#1a1a2e" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M30 40L110 120"/>
+    <path d="M110 40L30 120"/>
+    <path d="M140 40H226"/>
+    <path d="M183 40V120"/>
+    <path d="M30 150L70 230L110 150"/>
+    <ellipse cx="183" cy="190" rx="44" ry="30"/>
+  </g>
+</svg>

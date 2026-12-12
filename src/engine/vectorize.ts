@@ -11,6 +11,7 @@ import { buildPlanarMap } from './stages/planarMap'
 import { sampleEdge } from './stages/samples'
 import { segment } from './stages/segment'
 import { splitUnfitRegions } from './stages/split'
+import { extractStrokes } from './stages/strokes'
 
 export type StageId = 'denoise' | 'segment' | 'fills' | 'planarMap' | 'fit' | 'assemble'
 
@@ -71,12 +72,15 @@ export function vectorize(
     fills = fitFills(image, seg, p, fills, changed)
   }
   if (p.colors > 0) fills = limitPalette(seg, fills, Math.round(p.colors))
+  // Thin even lines leave the region map here and come back as strokes on top.
+  const lines = extractStrokes(image, seg, fills, p)
+  fills = lines.fills
   lap('fills')
   onStage?.('planarMap')
   const map = buildPlanarMap(seg)
   lap('planarMap')
   onStage?.('fit')
-  const samples = map.edges.map((edge) => sampleEdge(edge, seg, image, fills))
+  const samples = map.edges.map((edge) => sampleEdge(edge, seg, image, fills, lines.covered))
   const { collapsed } = placeJunctions(map, samples)
   const fitted = map.edges.map((edge) => {
     const s = samples[edge.id]
@@ -86,7 +90,7 @@ export function vectorize(
   })
   lap('fit')
   onStage?.('assemble')
-  const doc = assemble(seg, map, fitted, fills)
+  const doc = assemble(seg, map, fitted, fills, lines.strokes)
   if (p.seamGuard > 0) doc.seamGuard = p.seamGuard
   lap('assemble')
 

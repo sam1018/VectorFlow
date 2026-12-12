@@ -28,7 +28,14 @@ const REACH = 2
  *
  * A region only a pixel or two thick is handled as a whole: see `thinEdge`.
  */
-export function sampleEdge(edge: Edge, seg: Segmentation, image: RasterImage, fills: FillModel[]): EdgeSamples {
+export function sampleEdge(
+  edge: Edge,
+  seg: Segmentation,
+  image: RasterImage,
+  fills: FillModel[],
+  /** Pixels now hidden under a stroke. Their colours say nothing about the edge beneath. */
+  hidden?: Uint8Array,
+): EdgeSamples {
   const { width: w, height: h, labels } = seg
   const { data } = image
   const vw = w + 1
@@ -75,6 +82,7 @@ export function sampleEdge(edge: Edge, seg: Segmentation, image: RasterImage, fi
    */
   const edgeOffset = (at: (k: number) => number, one: number, two: number): number => {
     if (one < 0 || two < 0) return 0
+    if (hidden && (hidden[at(-1)] || hidden[at(1)])) return 0
     const runLength = (direction: number, label: number): number => {
       let m = 0
       while (m <= REACH) {

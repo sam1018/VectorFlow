@@ -1,5 +1,6 @@
 import { srgbToOklab } from '../metrics/oklab'
 import type { FillModel } from './fills'
+import { regroup } from './regroup'
 import type { Segmentation } from './segment'
 
 /**
@@ -108,38 +109,21 @@ export function limitPalette(seg: Segmentation, fills: FillModel[], limit: numbe
     }
   }
 
-  // Renumber the regions and rebuild the tables.
-  const newId = new Int32Array(regions.length).fill(-1)
-  const merged: Segmentation['regions'] = []
-  const mergedFills: FillModel[] = []
-  regions.forEach((region) => {
-    const root = find(region.id)
-    if (newId[root] < 0) {
-      newId[root] = merged.length
-      let fill = fills[root]
-      let record = { ...regions[root], id: merged.length, area: 0 }
-      if (clusterOf[root] >= 0 && fill.kind === 'flat') {
-        const [r, g, b] = palette[clusterOf[root]]
-        const alpha = fill.color[3] / 255
-        fill = { ...fill, color: [r, g, b, fill.color[3]] }
-        record = {
-          ...record,
-          color: { r, g, b, a: alpha },
-          mean: [(r / 255) * alpha, (g / 255) * alpha, (b / 255) * alpha, alpha],
-        }
-      }
-      merged.push(record)
-      mergedFills.push(fill)
+  // Renumber the regions and rebuild the tables, recolouring flat ones to their cluster's colour.
+  return regroup(seg, fills, find, (root) => {
+    const fill = fills[root]
+    if (clusterOf[root] < 0 || fill.kind !== 'flat') return null
+    const [r, g, b] = palette[clusterOf[root]]
+    const alpha = fill.color[3] / 255
+    return {
+      fill: { ...fill, color: [r, g, b, fill.color[3]] },
+      record: {
+        ...regions[root],
+        color: { r, g, b, a: alpha },
+        mean: [(r / 255) * alpha, (g / 255) * alpha, (b / 255) * alpha, alpha],
+      },
     }
-    newId[region.id] = newId[root]
   })
-  for (let p = 0; p < w * h; p++) {
-    labels[p] = newId[labels[p]]
-    merged[labels[p]].area++
-  }
-  regions.length = 0
-  regions.push(...merged)
-  return mergedFills
 }
 
 function clamp(v: number): number {

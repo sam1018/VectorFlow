@@ -27,6 +27,7 @@ export function Controls() {
         : [hasImage ? 'Looking at the image…' : 'Settings are chosen from the image when you open one.']
   const gradients = params.gradientSensitivity > 0
   const limited = params.colors > 0
+  const stroked = params.strokeWidth > 0
 
   return (
     <aside className="scroll-thin flex w-72 shrink-0 flex-col overflow-y-auto border-r border-line bg-panel max-md:w-full max-md:overflow-visible max-md:border-r-0 max-md:border-t">
@@ -117,6 +118,21 @@ export function Controls() {
           step={1}
           format={(v) => `${v}°`}
           onChange={(v) => setParam('cornerThreshold', v)}
+        />
+      </Section>
+
+      <Section title="Lines">
+        <Toggle label="Draw thin lines as strokes" checked={stroked} onChange={(on) => setParam('strokeWidth', on ? 8 : 0)} />
+        <Slider
+          label="Up to width"
+          hint="Even lines no wider than this become strokes along their centre, with an editable width."
+          value={stroked ? params.strokeWidth : 8}
+          min={1}
+          max={24}
+          step={1}
+          disabled={!stroked}
+          format={(v) => `${v} px`}
+          onChange={(v) => setParam('strokeWidth', v)}
         />
       </Section>
 

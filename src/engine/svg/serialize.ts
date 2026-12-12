@@ -86,6 +86,14 @@ function pathElement(shape: Shape, gradientIds: Map<number, string>, n: (v: numb
   if (!/^[A-Za-z][A-Za-z0-9_-]*$/.test(shape.id)) {
     throw new Error(`Invalid shape id: ${JSON.stringify(shape.id)}`)
   }
+  if (shape.stroke) {
+    // A line: no fill, and the shape's colour as its stroke. A stroke can only be a flat colour here.
+    if (shape.fill.kind !== 'flat') throw new Error(`Stroked shape ${shape.id} must have a flat colour`)
+    const c = shape.fill.color
+    const opacity = c.a < 1 ? ` stroke-opacity="${formatNumber(c.a, 3)}"` : ''
+    const d = shape.subpaths.map((sp) => subpathData(sp, n)).join('')
+    return `<path id="${shape.id}" fill="none" stroke="${hex(c)}"${opacity} stroke-width="${formatNumber(shape.stroke.width, 2)}" stroke-linecap="round" stroke-linejoin="round" d="${d}"/>`
+  }
   let fill: string
   if (shape.fill.kind === 'gradient') {
     const paint = `url(#${gradientIds.get(shape.fill.ref)})`
@@ -101,18 +109,22 @@ function pathElement(shape: Shape, gradientIds: Map<number, string>, n: (v: numb
   return `<path id="${shape.id}"${fill}${rule} d="${d}"/>`
 }
 
-/** Path data for one closed loop. A final straight segment back to the start is left to `Z`. */
+/**
+ * Path data for one subpath. In a closed loop, a final straight segment back to
+ * the start is left to `Z`; an open centreline is written out in full and not closed.
+ */
 export function subpathData(sp: Subpath, n: (v: number) => string): string {
   let d = `M${n(sp.start.x)} ${n(sp.start.y)}`
+  const open = sp.closed === false
   const last = sp.segs.length - 1
   sp.segs.forEach((seg, i) => {
     if (seg.t === 'L') {
-      if (i !== last) d += `L${n(seg.x)} ${n(seg.y)}`
+      if (open || i !== last) d += `L${n(seg.x)} ${n(seg.y)}`
     } else {
       d += `C${n(seg.x1)} ${n(seg.y1)} ${n(seg.x2)} ${n(seg.y2)} ${n(seg.x)} ${n(seg.y)}`
     }
   })
-  return d + 'Z'
+  return open ? d : d + 'Z'
 }
 
 export function formatNumber(v: number, precision: number): string {

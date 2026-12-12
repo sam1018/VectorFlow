@@ -31,7 +31,14 @@ const WRAP_SAMPLES = RUN_TRIMS[RUN_TRIMS.length - 1]
  * 3. What remains is curved: each stretch is covered by as few cubics as stay within
  *    tolerance, joined with a shared tangent, then re-spaced evenly if that still fits.
  */
-export function fitEdge(xs: Float64Array, ys: Float64Array, closed: boolean, params: Params): FittedEdge {
+export function fitEdge(
+  xs: Float64Array,
+  ys: Float64Array,
+  closed: boolean,
+  params: Params,
+  /** Extra distance, in pixels, a corner may be moved to reach the intersection of its sides. */
+  cornerSlack = 0,
+): FittedEdge {
   const tolerance = params.tolerance
   const lineTolerance = tolerance / 2
   // Renderers quantize anti-aliasing coverage, which leaves about an eighth of a pixel
@@ -48,7 +55,7 @@ export function fitEdge(xs: Float64Array, ys: Float64Array, closed: boolean, par
 
   // 1. Corners.
   const { corners: found, angles } = detectCorners(px, py, closed, cornerLimit)
-  const dropped = refineCorners(px, py, closed, found, runTolerance)
+  const dropped = refineCorners(px, py, closed, found, runTolerance, cornerSlack)
   if (dropped.some((d) => d === 1)) {
     const keep: number[] = []
     for (let i = 0; i < n; i++) if (!dropped[i]) keep.push(i)
@@ -187,7 +194,7 @@ function detectCorners(
  * edge per pixel column and close to a corner the other side enters the picture. The
  * sharper the corner, the further that reaches, so more samples are set aside.
  */
-function refineCorners(px: Float64Array, py: Float64Array, closed: boolean, corners: number[], straight: number): Uint8Array {
+function refineCorners(px: Float64Array, py: Float64Array, closed: boolean, corners: number[], straight: number, slack: number): Uint8Array {
   const n = px.length
   const dropped = new Uint8Array(n)
   const m = corners.length
@@ -225,7 +232,7 @@ function refineCorners(px: Float64Array, py: Float64Array, closed: boolean, corn
     const between = Math.acos(Math.min(1, Math.abs(p.dx * q.dx + p.dy * q.dy)))
     const angle = Math.max(Math.min(between, Math.PI - between), 0.05)
     // The sharper the tip, the more of it rasterization cuts off.
-    if (Math.hypot(x - px[c], y - py[c]) > Math.min(8, 1 + 0.75 / Math.tan(angle / 2))) return
+    if (Math.hypot(x - px[c], y - py[c]) > Math.min(8, 1 + 0.75 / Math.tan(angle / 2)) + slack) return
     moved.push({ index: c, x, y })
     const skip = Math.min(10, Math.ceil(1 + 3 / Math.tan(angle)))
     for (let i = 1; i <= Math.min(skip, Math.floor(before.interior / 3)); i++) dropped[(c - i + n) % n] = 1

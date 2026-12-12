@@ -530,13 +530,13 @@ Output quality was unchanged by this. The plan's targets were stated for 1024×1
 
 - *Quality levels were not built.* Fast Preview existed in the plan to keep slider drags responsive. At the sizes where the 3 s target applies a trace takes a third of a second, so a lower-quality preview would add a second code path for no visible gain. At 4 megapixels a preview would still help.
 - *Auto chooses among three presets.* A branch that selected High-fidelity illustration for images with many colours made the one image it fired on worse (0.939 against 0.942, with two-thirds more anchors), so it was removed. Minimal icon is never chosen automatically either, since it trades accuracy away on purpose.
-- *No line-art strategy.* Thin lines are traced as filled outlines, as since the thin-feature work.
+- *No line-art strategy at this milestone.* Thin lines were traced as filled outlines. Strokes along centrelines were added afterwards; see "After v1: line art".
 - *The noise measure does not predict how much noise reduction helps.* It separates JPEGs from rendered artwork reliably in what was tried, but the image that gains most from noise reduction measures lowest of the four.
 - *No WebAssembly.* The plan was to decide from profiling; profiling pointed at an algorithmic problem, which was fixed in TypeScript.
 
 ### Where v1 stands
 
-All six milestones are done. Deferred from the start and still not built: centreline line art, AI assistance, renaming and reordering shapes, semantic grouping. Planned and dropped or not reached, each noted under its milestone: quality levels, general stacking, a crossing check between fitted edges, selecting shapes by clicking the canvas, a difference view, and testing in browsers other than Chromium. The largest weakness in the evidence is the test set: thirteen synthetic cases and four real images, three of which cannot be published.
+All six milestones are done. Deferred from the start and still not built: AI assistance, renaming and reordering shapes, semantic grouping. Centreline line art was deferred too and has since been built; see "After v1: line art". Planned and dropped or not reached, each noted under its milestone: quality levels, general stacking, a crossing check between fitted edges, selecting shapes by clicking the canvas, a difference view, and testing in browsers other than Chromium. The largest weakness in the evidence is the test set: thirteen synthetic cases and four real images, three of which cannot be published.
 
 ### After v1: undo, redo and shape-change warnings
 
@@ -555,3 +555,44 @@ All six milestones are done. Deferred from the start and still not built: centre
 Matching shapes across traces, so that changes could survive one, is still not attempted.
 
 **Verification.** Three browser tests: undo and redo of a settings change by button and by keyboard, restoring both picture and slider; the warning before and the notice after a retrace, with Undo restoring the changed shape; and undo of a setting whose trace had not finished.
+
+### After v1: line art
+
+Thin lines of even width can now be drawn as strokes along their centreline, with one editable width, in place of filled outlines. It is off by default and turned on by the new Line art preset, or by "Draw thin lines as strokes" in the controls with a width limit.
+
+**Why a stroke.** A filled outline of a line needs anchors down both sides and round both ends. A stroke needs them down the middle only. The sketch test drawing takes 20 anchors as strokes and more than half again as many as fills, and its SVG is about 1 KB.
+
+**Method**, in `stages/strokes.ts`, after fills are fitted and before boundaries are traced:
+
+1. *Rejoin diluted pieces.* A line a pixel or two wide has few pixels it covers completely, so the colour found for it is its ink diluted by the background, and diluted differently wherever its position against the pixel grid changes. Segmentation cuts such a line into pieces of different colour. Thin regions that touch are joined when the paler colour lies on the line between their shared background and the darker colour, and the joined region takes the darker.
+2. *Candidates.* Flat, opaque regions whose area divided by half their boundary length, a rough width, is within the limit.
+3. *Skeleton.* The region is thinned (Zhang-Suen) to one pixel wide, and the skeleton traced into paths between its ends and junctions, or round closed loops. Short spurs are pruned.
+4. *Centre and width.* At each skeleton pixel the line's cross-section is read from the image: the coverage the line has in each pixel across it sums to its width, and their centroid is its centre. Points near ends, junctions and sharp bends are set aside, as are points whose width is far from the line's own, since there the cross-section caught something else.
+5. *Acceptance.* The region becomes a stroke only if its widths are even (60% within 35% of the median), the median is within the limit, and it is at least three widths long. Everything else stays a fill.
+6. *Junctions and corners.* Each junction moves to the point nearest the lines that meet there. Two lines that run straight through a junction are joined into one, so an X is two lines and a T is a bar and a stem, and the junction costs no anchors. Corners are placed by the same side-intersection logic as boundaries, allowed to move further because thinning rounds the inside of a bend.
+7. *Fitting.* Centre points go through the same line and curve fitter as boundaries.
+8. *Underneath.* A stroke's pixels are handed to the neighbouring regions, so fills run on beneath the line, and neighbours of the same colour that the line had separated are merged. Strokes are painted last.
+
+Strokes are written with round ends and joins. The document model gained an optional `stroke` on a shape and open subpaths; statistics, X-Ray and the inspector count an anchor at both ends of an open line.
+
+**Results.**
+
+| Drawing | Size | Shapes | Anchors | Similarity | Stroke widths found (true) |
+|---|---|---|---|---|---|
+| thin-lines | 1024 px | 4 | 12 | 0.999 | 4.97, 5.03, 6.00 (5, 5, 6) |
+| thin-lines | 256 px | 4 | 12 | 0.997 | 1.38, 1.40, 1.56 (1.25, 1.25, 1.5) |
+| sketch | 1024 px | 5 | 21 | 0.9996 | 5.84 to 6.04 (6) |
+| sketch | 256 px | 5 | 19 | 0.996 | 1.57 to 1.61 (1.5) |
+
+The sketch is a new ground-truth drawing in `tests/corpus/line-art/`: an X, a T, a V and an ellipse. The same hairline drawing as filled outlines took 22 anchors.
+
+**Verification.** Twelve engine tests cover both drawings at both sizes (stroke count, widths within 15% of true, the X and T as two lines each, the V's corner within 1.5 px of where it was drawn, the ellipse as one closed loop), that shapes which are not lines stay fills with identical output, the width limit, and the written SVG. One browser test traces the sketch in the studio and checks that X-Ray's anchor count still matches.
+
+**Limits.**
+
+- *Only tested on synthetic drawings.* There is no real line-art image in the test set. On the one real image tried, an outlined cartoon whose brush lines vary in width, turning strokes on converted 64 regions but lowered similarity from 0.989 to 0.980 and did not reduce anchors; some stroke ends overshoot there. That image is not line art, which is why this is a preset and not a default, but it shows how the feature behaves outside its intended input.
+- *Lines must be even.* Calligraphic or tapering lines fail the evenness test and stay fills.
+- *Ends are round.* A line drawn with square ends gets round ones; at a few pixels wide the difference is small.
+- *Very thin lines keep a diluted colour and a slightly generous width.* At about 1.3 px the width found is roughly a tenth over, with a paler colour, so the amount of ink is about right.
+- *Auto mode does not choose Line art.* It has no measure of how much of an image is thin lines.
+- *Fills under a stroke are not simplified.* Where a line separated two colours, the boundary between them now runs beneath the stroke and is traced like any other, without using the freedom the stroke's cover gives it.

@@ -26,15 +26,16 @@ All five stages exist in the engine.
 
 ## Features
 
-- Auto mode that measures the image and chooses settings, plus presets for flat logos, minimal icons, gradient art and detailed illustrations.
+- Auto mode that measures the image and chooses settings, plus presets for flat logos, minimal icons, line art, gradient art and detailed illustrations.
 - Controls for detail, region merging, colour limit, curve tolerance, corner threshold, gradient sensitivity and stops, noise reduction and seam guard.
 - Comparison workspace: side by side, before/after slider, and onion-skin overlay, under one shared zoom and pan.
 - X-Ray mode showing the actual paths, anchor points and control handles of the generated SVG.
 - Shape inspector, a quality report measured on the real export, and snapshots for comparing fidelity against complexity.
 - Readable or minified SVG export, by download or copy.
+- A Line art preset that draws thin, even lines as strokes along their centre, with an editable width.
 - Undo and redo for settings and shape changes.
 
-Not built: centreline tracing for line art (thin lines come out as filled outlines) and AI-assisted reconstruction.
+Not built: AI-assisted reconstruction.
 
 ## Stack
 

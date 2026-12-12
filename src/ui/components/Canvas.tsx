@@ -249,6 +249,8 @@ function XRay({ doc, panX, panY, zoom }: { doc: VectorDocument; panX: number; pa
         let x = sub.start.x
         let y = sub.start.y
         d += `M${x} ${y}`
+        // An open centreline has an anchor at its start as well as at each segment's end.
+        if (sub.closed === false) anchors += `M${x} ${y}h0`
         for (const seg of sub.segs) {
           if (seg.t === 'L') {
             d += `L${seg.x} ${seg.y}`
@@ -262,7 +264,7 @@ function XRay({ doc, panX, panY, zoom }: { doc: VectorDocument; panX: number; pa
           x = seg.x
           y = seg.y
         }
-        d += 'Z'
+        if (sub.closed !== false) d += 'Z'
       }
       outlines += d
       if (shape.id === selected) selectedOutline = d

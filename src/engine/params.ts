@@ -34,6 +34,11 @@ export interface Params {
    * affected. 0 is no limit.
    */
   colors: number
+  /**
+   * Thin lines of even width up to this many pixels are drawn as strokes along
+   * their centreline, not as filled outlines. 0 is off.
+   */
+  strokeWidth: number
 }
 
 export const DEFAULT_PARAMS: Params = {
@@ -46,4 +51,5 @@ export const DEFAULT_PARAMS: Params = {
   gradientComplexity: 6,
   seamGuard: 0.4,
   colors: 0,
+  strokeWidth: 0,
 }

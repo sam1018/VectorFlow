@@ -34,6 +34,11 @@ export const PRESETS: Preset[] = [
     tolerance: 0.8,
     colors: 8,
   }),
+  preset('line-art', 'Line art', 'Sketches and outlines. Thin lines become strokes with an editable width.', {
+    gradientSensitivity: 0,
+    strokeWidth: 8,
+    detail: 8,
+  }),
   preset('smooth-gradient', 'Smooth gradient art', 'Shaded artwork. Accepts rougher gradients and more colour stops.', {
     gradientSensitivity: 10,
     gradientComplexity: 8,

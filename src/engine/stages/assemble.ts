@@ -1,5 +1,6 @@
 import type { Gradient, GradientStop, Segment, Shape, Subpath, VectorDocument } from '../model/document'
 import type { FillModel, FillStop } from './fills'
+import type { ExtractedStroke } from './strokes'
 import type { FittedEdge } from './fitEdge'
 import type { Loop, PlanarMap } from './planarMap'
 import type { Segmentation } from './segment'
@@ -12,7 +13,14 @@ import type { Segmentation } from './segment'
  * between abutting anti-aliased shapes, and saves the hole's anchors. A hole that
  * shows transparency, fully or partly, is kept.
  */
-export function assemble(seg: Segmentation, map: PlanarMap, fitted: FittedEdge[], fills: FillModel[]): VectorDocument {
+export function assemble(
+  seg: Segmentation,
+  map: PlanarMap,
+  fitted: FittedEdge[],
+  fills: FillModel[],
+  /** Lines to draw as strokes, on top of everything else. */
+  strokes: ExtractedStroke[] = [],
+): VectorDocument {
   const { regions } = seg
 
   // Region adjacency, from the shared edges.
@@ -143,6 +151,18 @@ export function assemble(seg: Segmentation, map: PlanarMap, fitted: FittedEdge[]
   // A region squeezed between collapsed edges can be left with an outline of one
   // segment or none, which encloses nothing. Such shapes are dropped.
   const drawable = shapes.filter((shape) => shape.subpaths[0].segs.length >= 2)
+  strokes.forEach((stroke, index) => {
+    drawable.push({
+      id: `l${index}`,
+      fill: { kind: 'flat', color: toRgba(stroke.color) },
+      subpaths: stroke.subpaths,
+      stroke: { width: stroke.width },
+      role: 'artwork',
+      visible: true,
+      approximated: false,
+      fitError: stroke.fitError,
+    })
+  })
   return { width: seg.width, height: seg.height, gradients, shapes: drawable }
 }
 

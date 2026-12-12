@@ -51,13 +51,18 @@ afterAll(async () => {
 /** The SVG currently shown on the canvas: the same string a download would contain. */
 const shownSvg = (): Promise<string> =>
   page.evaluate(async () => {
-    const image = document.querySelector<HTMLImageElement>('main img')
-    if (!image) return ''
-    try {
-      return await (await fetch(image.src)).text()
-    } catch {
-      return '' // replaced while being read; the caller polls again
+    // The app swaps the image's blob URL whenever the picture changes. A read that
+    // lands on a URL just replaced fails, so try again with whatever is current.
+    for (let attempt = 0; attempt < 20; attempt++) {
+      const image = document.querySelector<HTMLImageElement>('main img')
+      if (!image) return ''
+      try {
+        return await (await fetch(image.src)).text()
+      } catch {
+        await new Promise((resolve) => setTimeout(resolve, 50))
+      }
     }
+    return ''
   })
 
 const stat = async (label: string): Promise<number> => {
@@ -382,6 +387,34 @@ describe('studio', () => {
     expect(await stat('Gradients')).toBe(0)
     await expectNewOutput(() => page.getByRole('button', { name: 'Choose again from the image' }).click())
     expect(await shownSvg()).toBe(chosen)
+  }, TIMEOUT)
+
+  it('draws thin lines as strokes with the Line art preset', async () => {
+    const drawing = join(scratch, 'sketch.png')
+    await sharp('tests/corpus/line-art/sketch.svg').resize(768).png().toFile(drawing)
+    await expectNewOutput(() => page.getByLabel('Preset').selectOption('line-art'))
+    await open(drawing)
+    expect(await stat('Strokes')).toBe(4)
+    expect(await stat('Shapes')).toBe(5)
+    expect(await shownSvg()).toContain('stroke-linecap="round"')
+    expect(await page.getByRole('button', { name: /^Line \d/ }).count()).toBe(4)
+
+    // X-Ray draws an anchor at both ends of an open line, so its count still matches.
+    await page.getByRole('button', { name: 'X-Ray' }).click()
+    const drawn = await page.evaluate(() => {
+      const anchors = [...document.querySelectorAll('main svg path')].find((p) => p.getAttribute('stroke-linecap') === 'square')
+      return (anchors?.getAttribute('d')?.match(/h0/g) ?? []).length
+    })
+    const stroked = await stat('Anchor points')
+    expect(drawn).toBe(stroked)
+    await page.getByRole('button', { name: 'X-Ray' }).click()
+
+    // Turning strokes off traces the same lines as filled outlines, which takes more anchors.
+    await expectNewOutput(() => page.getByLabel('Draw thin lines as strokes').uncheck())
+    expect(await stat('Strokes')).toBe(0)
+    expect(await stat('Anchor points')).toBeGreaterThan(stroked * 1.5)
+    await expectNewOutput(() => page.getByLabel('Draw thin lines as strokes').check())
+    expect(await stat('Strokes')).toBe(4)
   }, TIMEOUT)
 
   it('lists only the front shapes of a very complex trace, and stays usable', async () => {

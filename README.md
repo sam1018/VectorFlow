@@ -56,7 +56,7 @@ npm run dev         # start the app shell
 
 ## License
 
-[MIT](LICENSE). Potrace (GPL-2.0) is used only as a development-time baseline and is not part of the app.
+[MIT](LICENSE) for the code. Images in `data/` are not covered by it; each keeps the terms listed in [data/README.md](data/README.md). Potrace (GPL-2.0) is used only as a development-time baseline and is not part of the app.
 
 ## Documentation
 

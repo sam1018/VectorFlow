@@ -248,9 +248,16 @@ Built in milestone 0, before any engine stage.
 | Gradients | same count and type as ground truth; linear angle within 2° |
 | Topology | holes preserved; no self-intersections |
 | Independent render | exported SVG rasterized by resvg in Node matches the browser-measured similarity within a small margin |
-| Speed | 1024×1024 in under 3 s Balanced and under 0.5 s Fast Preview on a mid-range laptop |
+| Speed | 1024×1024 in under 3 s Balanced and under 0.5 s Fast Preview on a mid-range laptop. For reference, VTracer takes about 35 ms and Potrace about 40 ms per image natively |
 
-**Baselines.** The same corpus is run through VTracer (colour images) and Potrace (two-colour images only) at their default settings and at a tuned setting, and the same metrics are recorded: similarity, anchors, shapes and byte size. VectorFlow is expected to match or beat the better baseline on similarity with fewer anchors on the flat set, and to beat it clearly on shape count for the gradient set, where baselines produce bands. Results are reported side by side, including the cases where a baseline wins. The exact packages or binaries used to run the baselines are chosen in M0.
+**Baselines.** The same corpus is run through VTracer (default and photo presets) and Potrace (two-colour cases only, default settings), and the same metrics are recorded: similarity, anchors, shapes and byte size. They run from npm packages as development dependencies: `@neplex/vectorizer` for VTracer and `potrace`, a JavaScript port. Results are reported side by side, including the cases where a baseline wins.
+
+First measurements at 1024 px (M0):
+
+- **Flat artwork.** The baselines already meet the similarity target on every flat case. Their weakness is anchor count: VTracer uses 55 anchors for a circle and 147 for a ten-point star, against a ground truth of 8 and 14. Potrace is far leaner (13 and 24) but still over the target on three of its four cases.
+- **Gradients.** VTracer does not band clean gradients as expected; it collapses each one into a single flat fill, at every colour-layer setting tried. Similarity then fails badly, with 35% to 100% of pixels visibly wrong.
+
+So the bar for VectorFlow is: match the baselines' similarity on flat artwork with several times fewer anchors, and pass the gradient cases, which no baseline does.
 
 Corpus tests run in Vitest under Node and in CI on every push. A metrics table is written per run so regressions are visible in review.
 

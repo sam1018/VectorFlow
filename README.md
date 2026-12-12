@@ -2,7 +2,7 @@
 
 An intelligent raster-to-vector reconstruction studio. VectorFlow aims to turn raster images (PNG, JPG, WebP) into clean, lightweight, editable SVG, by reconstructing the underlying shapes and gradients of an image instead of tracing its pixels.
 
-> **Status: planning.** There is no application code yet. This repository currently holds the design brief; the sections below describe what is intended, not what exists.
+> **Status: milestone 0 complete, milestones 1 to 5 remain.** The test corpus, quality metrics, SVG serializer and baseline comparisons exist. The vectorization engine itself is not built yet, so the app cannot convert images.
 
 ## Why
 
@@ -16,7 +16,9 @@ Conventional tracing tools tend to produce too many anchor points, jagged curves
 
 ## Planned pipeline
 
-1. **Analysis and preprocessing**: edge-preserving filtering, alpha handling, perceptual colour space (CIELAB).
+None of these stages exist yet.
+
+1. **Analysis and preprocessing**: edge-preserving filtering, alpha handling, perceptual colour space (Oklab).
 2. **Region segmentation**: spatially aware, gradient-aware grouping of pixels into meaningful regions.
 3. **Gradient reconstruction**: fit linear and radial gradients per region and verify them against the source.
 4. **Curve fitting**: contour simplification and cubic Bézier fitting with corner detection.
@@ -37,6 +39,24 @@ Conventional tracing tools tend to produce too many anchor points, jagged curves
 - HTML5 Canvas and SVG rendering
 - Web Workers (and WebAssembly where it pays off) for the processing engine
 - Optional lightweight backend for the AI mode
+
+## Development
+
+Requires Node.js 22 or newer.
+
+```sh
+npm install
+npm test            # unit tests and corpus checks
+npm run typecheck
+npm run corpus      # run all tracers over the corpus, write reports/corpus-report.md
+npm run dev         # start the app shell
+```
+
+`npm run corpus` measures each tracer against hand-written ground-truth SVGs in `tests/corpus/ground-truth`. Today it compares two existing tracers, VTracer and Potrace, with a deliberately bad floor; VectorFlow's own engine joins the table in milestone 1.
+
+## License
+
+[MIT](LICENSE). Potrace (GPL-2.0) is used only as a development-time baseline and is not part of the app.
 
 ## Documentation
 

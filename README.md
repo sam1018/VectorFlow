@@ -1,0 +1,43 @@
+# VectorFlow Studio
+
+An intelligent raster-to-vector reconstruction studio. VectorFlow aims to turn raster images (PNG, JPG, WebP) into clean, lightweight, editable SVG, by reconstructing the underlying shapes and gradients of an image instead of tracing its pixels.
+
+> **Status: planning.** There is no application code yet. This repository currently holds the design brief; the sections below describe what is intended, not what exists.
+
+## Why
+
+Conventional tracing tools tend to produce too many anchor points, jagged curves, fragmented colour regions, and gradients broken into stepped bands. VectorFlow is meant to prioritise:
+
+- Smooth Bézier curves with as few anchor points as the shape actually needs.
+- Coherent colour regions with clean shared boundaries.
+- Real SVG `<linearGradient>` and `<radialGradient>` fills in place of banded flat shapes.
+- Preserved holes, compound paths, and transparency.
+- Organised, readable SVG that stays editable in other tools.
+
+## Planned pipeline
+
+1. **Analysis and preprocessing**: edge-preserving filtering, alpha handling, perceptual colour space (CIELAB).
+2. **Region segmentation**: spatially aware, gradient-aware grouping of pixels into meaningful regions.
+3. **Gradient reconstruction**: fit linear and radial gradients per region and verify them against the source.
+4. **Curve fitting**: contour simplification and cubic Bézier fitting with corner detection.
+5. **SVG generation and optimisation**: grouped layers, reusable gradient definitions, consistent precision.
+
+## Planned features
+
+- Presets and strategies for flat logos, icons, gradient art, line art, and detailed illustrations, with an Auto mode.
+- Controls for smoothness, node reduction, corner threshold, tolerance, palette, and gradient sensitivity.
+- Comparison workspace: side by side, before/after slider, and onion-skin overlay.
+- X-Ray mode showing the actual paths, anchor points, and control handles of the generated SVG.
+- Layer and shape inspector, plus a quality report comparing fidelity against complexity.
+- Optional AI-assisted reconstruction through a server-side API; the app stays fully usable without it.
+
+## Planned stack
+
+- React, TypeScript, Tailwind CSS
+- HTML5 Canvas and SVG rendering
+- Web Workers (and WebAssembly where it pays off) for the processing engine
+- Optional lightweight backend for the AI mode
+
+## Documentation
+
+- [Design brief](docs/design-brief.md): the full product and engineering requirements.

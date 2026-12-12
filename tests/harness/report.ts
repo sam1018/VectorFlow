@@ -2,11 +2,12 @@
  * Runs every tracer over the corpus and writes a Markdown report.
  *
  *   npm run corpus              report only, always exits 0
- *   npm run corpus -- --strict  exit 1 if a VectorFlow tracer misses a target
+ *   npm run corpus -- --strict  exit 1 if VectorFlow misses a target on an enforced set
  */
 import { appendFileSync, mkdirSync, writeFileSync } from 'node:fs'
-import { CORPUS, RENDER_SIZES, TARGET_SIZE, TARGETS } from '../corpus/manifest'
+import { CORPUS, ENFORCED_SETS, RENDER_SIZES, TARGET_SIZE, TARGETS } from '../corpus/manifest'
 import { evaluate, type Evaluation } from './evaluate'
+import { realWorldReport } from './realWorld'
 import { ALL_TRACERS } from './tracers'
 
 const strict = process.argv.includes('--strict')
@@ -33,6 +34,7 @@ const check = (row: Evaluation, name: string) => {
 }
 
 let md = `# Corpus report\n\n`
+md += `VectorFlow is required to pass the ${ENFORCED_SETS.join(', ')} set at every size; other sets are reported only.\n\n`
 md += `Targets are judged at ${TARGET_SIZE}px: SSIM at least ${TARGETS.minSsim}, at most ${TARGETS.maxFractionOver * 100}% of pixels visibly different, anchors at most ${TARGETS.anchorFactor}x ground truth, shape and gradient counts equal to ground truth.\n\n`
 md += `Similarity is measured against the ground-truth render using resvg for both images.\n\n`
 
@@ -54,6 +56,8 @@ for (const size of RENDER_SIZES) {
   }
 }
 
+md += await realWorldReport()
+
 if (failures.length > 0) {
   md += `\n## Tracers that errored\n\n${failures.map((f) => `- ${f}`).join('\n')}\n`
 }
@@ -64,11 +68,16 @@ if (process.env.GITHUB_STEP_SUMMARY) appendFileSync(process.env.GITHUB_STEP_SUMM
 
 const summaryEnd = md.indexOf(`\n## Results at`)
 console.log(md.slice(0, summaryEnd))
+const realStart = md.indexOf(`\n## Real-world images`)
+if (realStart >= 0) console.log(md.slice(realStart, md.indexOf(`\n## Tracers that errored`) >>> 0 || undefined))
 console.log(`Full report: reports/corpus-report.md`)
 if (failures.length > 0) console.log(`\n${failures.length} tracer run(s) errored:\n${failures.join('\n')}`)
 
 const ownMisses = rows.filter(
-  (r) => r.size === TARGET_SIZE && !r.pass && ALL_TRACERS.find((t) => t.name === r.tracer)?.role === 'vectorflow',
+  (r) =>
+    !r.pass &&
+    ALL_TRACERS.find((t) => t.name === r.tracer)?.role === 'vectorflow' &&
+    ENFORCED_SETS.includes(CORPUS.find((c) => c.id === r.caseId)!.set),
 )
 if (strict && (ownMisses.length > 0 || failures.length > 0)) {
   console.error(`\n--strict: ${ownMisses.length} VectorFlow result(s) missed targets, ${failures.length} run(s) errored.`)

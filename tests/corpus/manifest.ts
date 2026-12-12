@@ -34,6 +34,12 @@ export const RENDER_SIZES = [256, 1024] as const
 /** Acceptance targets are judged at this size. */
 export const TARGET_SIZE = 1024
 
+/**
+ * Sets the engine is required to pass. Others are still measured and reported.
+ * Gradients join in milestone 2.
+ */
+export const ENFORCED_SETS: ReadonlyArray<CorpusCase['set']> = ['flat']
+
 export const TARGETS = {
   minSsim: 0.97,
   maxFractionOver: 0.02,

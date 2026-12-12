@@ -2,7 +2,7 @@
 
 This document turns the [design brief](design-brief.md) into concrete engineering decisions. The brief says what the product should do; this says how v1 will be built, what is deferred, and how we will know it works.
 
-Status: proposed, nothing implemented yet. Numeric targets are starting points to be tuned against the test corpus.
+Status: milestones 0 and 1 are implemented; section 13 records what was built, what changed from this plan, and what is still missing. The rest is proposed. Numeric targets are starting points to be tuned against the test corpus.
 
 ## 1. Decisions at a glance
 
@@ -288,8 +288,8 @@ Corpus tests run in Vitest under Node and in CI on every push. A metrics table i
 
 | | Deliverable | Done when |
 |---|---|---|
-| M0 | Scaffold, corpus, metrics harness, baseline runs, CI | Corpus renders, metrics run, baseline numbers are recorded, and a trivial tracer fails the targets visibly |
-| M1 | Flat pipeline: S1, S3 without gradients, S4, S5, S7, S8 | Flat corpus meets similarity, anchor and topology targets |
+| M0 (done) | Scaffold, corpus, metrics harness, baseline runs, CI | Corpus renders, metrics run, baseline numbers are recorded, and a trivial tracer fails the targets visibly |
+| M1 (done) | Flat pipeline: S1, S3 without gradients, S4, S5, S7, S8 | Flat corpus meets similarity, anchor and topology targets |
 | M2 | Gradients and alpha: S6, stacked output, seam guard | Gradient corpus meets count, type and angle targets |
 | M3 | Studio: import, worker, controls, compare modes, X-Ray, statistics | Every control changes real output; the UI stays responsive during runs |
 | M4 | Export, quality inspector, run snapshots | Exports pass the independent render check |
@@ -303,3 +303,59 @@ Corpus tests run in Vitest under Node and in CI on every push. A metrics table i
 - **Seams.** The stacked and seam-guard defaults are judgement calls until measured.
 - **Radial fits.** Off-centre and elliptical gradients will land in the fallback path in v1 and be flagged as approximated.
 - **JavaScript performance.** If segmentation misses the speed targets, S3 is the first candidate for WebAssembly.
+
+## 13. Implementation status
+
+### Milestone 1: flat pipeline
+
+Built: denoise (S1), flat segmentation (S3), planar map (S4), sub-pixel sampling and curve fitting (S5), assembly with hole dropping (S7), on top of the serializer from M0. The engine is `vectorize(image, params)` in `src/engine`.
+
+**Result on the flat corpus.** All eight flat cases meet every target at both 256 px and 1024 px, and CI enforces this. At 1024 px the anchor count equals the ground truth on all eight.
+
+| Case at 1024 px | Ground truth | VectorFlow | VTracer | Potrace |
+|---|---|---|---|---|
+| rect | 8 | 8 | 8 | 12 |
+| circle | 8 | 8 | 55 | 13 |
+| rounded-icon | 12 | 12 | 87 | 18 |
+| star | 14 | 14 | 147 | 24 |
+| flat-logo | 15 | 15 | 109 | n/a |
+| nested | 20 | 20 | 173 | n/a |
+| letter-o | 8 | 8 | 74 | n/a |
+| alpha-overlay | 12 | 12 | 159 | n/a |
+
+Similarity (SSIM 0.997 to 1.000) is above VTracer on every flat case and level with Potrace on the four cases Potrace can attempt. The gradient cases still fail, as expected before M2: gradients come out as flat fills.
+
+The thresholds behind these numbers were tuned on this corpus, which is small and geometric. Matching it exactly shows the approach works on clean artwork; it does not show how it generalizes.
+
+**Result on a real image.** `data/cartoon-boy-arms-crossed.jpg` (1200×896 JPEG, outlined cartoon with soft shading):
+
+| Tracer | SSIM | Visibly different | Shapes | Anchors | SVG size |
+|---|---|---|---|---|---|
+| VectorFlow, default | 0.962 | 4.4% | 149 | 2,319 | 92 KB |
+| VectorFlow, denoise 16 | 0.982 | 4.3% | 172 | 2,011 | 82 KB |
+| VTracer, default | 0.986 | 3.5% | 883 | 9,592 | 348 KB |
+
+With denoising on, VectorFlow is close to VTracer's fidelity with about a fifth of the anchors and shapes. Without it, thin outlines break up and VTracer is clearly more faithful. VTracer is still ahead on fidelity either way. Denoising is off by default until Auto mode (M5) can decide when to turn it on.
+
+**Speed.** About 0.1 s for a 1024×1024 corpus image and 0.15 s for the cartoon (0.35 s with denoising), in Node on an Apple-silicon laptop. That is well inside the 3 s target, and slower than the native baselines.
+
+### What changed from the plan
+
+- **Default tolerance is 0.4 px, not tighter.** Renderers quantize anti-aliasing coverage (resvg to quarter-pixel steps on shallow edges), which puts about ±0.125 px of noise on the boundary samples. A tolerance below that noise splits curves needlessly. Straight-run detection allows 0.15 px for the same reason.
+- **Join tangents come from the fitted curves, not from the samples.** Estimating a tangent from a few noisy samples tilts it enough to ruin a long arc. Each cubic is fitted with a free far end and the next one continues in its direction.
+- **Corners are placed by intersecting their two sides**, each side fitted over its whole length. Samples next to a corner are discarded, more of them the sharper the corner.
+- **Junction handling is new (not in the original plan).** Edges a few pixels long between two junctions are collapsed, so four regions meeting at a point share one vertex; each junction is then moved to where its incoming edges intersect.
+- **Hole dropping moved from M2 to M1**, because the anchor targets for nested shapes need it.
+- **Smooth closed loops get at least four curves**, starting from their rightmost point, so a circle has anchors on its extremes.
+- **Straight runs give a few samples back to the neighbouring curve** when that lets the curve fit in fewer pieces. A run found by "straight within tolerance" overshoots slightly into the curve.
+- **`vectorize` is synchronous.** The asynchronous, cancellable contract in section 3 arrives with the worker in M3.
+- **`sharp` is a development dependency**, to decode the images in `data/`.
+
+### Not done yet
+
+- **Thin features.** A region needs a 2×2 block of near-identical pixels to exist. Lines thinner than two pixels are absorbed by their neighbours. This is the main cause of the fidelity gap on the cartoon and needs its own solution, likely before or alongside line art.
+- **Intersection check (S5 step 4).** Fitted edges are not yet tested against each other, so a very loose tolerance could make neighbouring shapes cross.
+- **Palette limit (S3 step 6)** and **background detection (S7)**: deferred to M3, when their controls exist.
+- **Seam guard and general stacking (S7)**: still M2. Side-by-side shapes can show hairline seams.
+- **Quality levels**: only the Balanced behaviour exists.
+- **More real images.** One contributed image is not a test set.

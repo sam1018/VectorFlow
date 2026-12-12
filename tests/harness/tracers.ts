@@ -1,6 +1,6 @@
 import { createRequire } from 'node:module'
 import { Preset, vectorize as vtracerVectorize } from '@neplex/vectorizer'
-import { serializeSvg, type RasterImage, type VectorDocument } from '../../src/engine'
+import { serializeSvg, vectorize, type RasterImage, type VectorDocument } from '../../src/engine'
 import type { CorpusCase } from '../corpus/manifest'
 
 export interface TraceInput {
@@ -124,4 +124,15 @@ export const potrace: Tracer = {
   },
 }
 
-export const ALL_TRACERS: Tracer[] = [meanColorFloor, vtracerDefault, vtracerPhoto, potrace]
+/** VectorFlow's own engine at default settings. */
+export const vectorflow: Tracer = {
+  name: 'VectorFlow',
+  role: 'vectorflow',
+  supports: () => true,
+  async trace({ image }) {
+    const { doc } = vectorize(image)
+    return { svg: serializeSvg(doc), doc }
+  },
+}
+
+export const ALL_TRACERS: Tracer[] = [vectorflow, vtracerDefault, vtracerPhoto, potrace, meanColorFloor]

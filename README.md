@@ -2,7 +2,7 @@
 
 An intelligent raster-to-vector reconstruction studio. VectorFlow aims to turn raster images (PNG, JPG, WebP) into clean, lightweight, editable SVG, by reconstructing the underlying shapes and gradients of an image instead of tracing its pixels.
 
-> **Status: milestone 0 complete, milestones 1 to 5 remain.** The test corpus, quality metrics, SVG serializer and baseline comparisons exist. The vectorization engine itself is not built yet, so the app cannot convert images.
+> **Status: milestones 0 and 1 of 6 complete.** The engine vectorizes flat-colour artwork and passes its flat test corpus. Gradients, the studio interface and export are not built yet, so there is no usable app: the engine runs from tests and the corpus report only.
 
 ## Why
 
@@ -14,9 +14,9 @@ Conventional tracing tools tend to produce too many anchor points, jagged curves
 - Preserved holes, compound paths, and transparency.
 - Organised, readable SVG that stays editable in other tools.
 
-## Planned pipeline
+## Pipeline
 
-None of these stages exist yet.
+Stages 2, 4 and 5 exist for flat colours. Gradient reconstruction (stage 3) is next.
 
 1. **Analysis and preprocessing**: edge-preserving filtering, alpha handling, perceptual colour space (Oklab).
 2. **Region segmentation**: spatially aware, gradient-aware grouping of pixels into meaningful regions.
@@ -52,7 +52,7 @@ npm run corpus      # run all tracers over the corpus, write reports/corpus-repo
 npm run dev         # start the app shell
 ```
 
-`npm run corpus` measures each tracer against hand-written ground-truth SVGs in `tests/corpus/ground-truth`. Today it compares two existing tracers, VTracer and Potrace, with a deliberately bad floor; VectorFlow's own engine joins the table in milestone 1.
+`npm run corpus` measures each tracer against hand-written ground-truth SVGs in `tests/corpus/ground-truth`, and against the contributed images in `data/`. It compares VectorFlow with two existing tracers, VTracer and Potrace, and a deliberately bad floor. Current results are in [the architecture doc](docs/architecture.md#13-implementation-status).
 
 ## License
 

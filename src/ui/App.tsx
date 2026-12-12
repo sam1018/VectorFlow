@@ -1,5 +1,5 @@
 /**
- * Milestone 0 shell. The studio interface arrives in milestone 3; until then this
+ * Placeholder shell. The studio interface arrives in milestone 3; until then this
  * page only states what exists, so nothing here pretends to vectorize.
  */
 export function App() {
@@ -10,11 +10,11 @@ export function App() {
       </header>
       <main className="flex flex-1 items-center justify-center p-8">
         <div className="max-w-md text-sm leading-6 text-white/60">
-          <p className="text-white/90">The vectorization engine is not built yet.</p>
+          <p className="text-white/90">The studio interface is not built yet.</p>
           <p className="mt-2">
-            This build contains the project scaffold, the document model, the SVG serializer and the
-            quality metrics. Run <code className="text-white/80">npm run corpus</code> to see the
-            test corpus and baseline results.
+            The engine can vectorize flat-colour artwork, but it is not connected to this page. Run{' '}
+            <code className="text-white/80">npm run corpus</code> to see it measured against the test
+            corpus and other tracers.
           </p>
         </div>
       </main>

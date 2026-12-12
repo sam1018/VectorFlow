@@ -13,6 +13,21 @@ export interface Params {
    * The colour difference, in 8-bit channel units, that still counts as noise. 0 is off.
    */
   denoise: number
+  /**
+   * Largest residual a gradient fill may leave and still be used, as a root-mean-
+   * square colour error in 8-bit levels. Higher accepts rougher gradients. 0 turns
+   * gradients off, so every region is a flat colour.
+   */
+  gradientSensitivity: number
+  /** Maximum number of colour stops in a gradient, from 2. */
+  gradientComplexity: number
+  /**
+   * Width in pixels of the stroke, in its own fill, given to each shape that has a
+   * later-painted shape alongside it. The stroke reaches under the neighbour and
+   * closes the hairline gap a renderer would leave between them, and widens the
+   * shape by half this much elsewhere. 0 is off, for pure abutting geometry.
+   */
+  seamGuard: number
 }
 
 export const DEFAULT_PARAMS: Params = {
@@ -21,4 +36,7 @@ export const DEFAULT_PARAMS: Params = {
   detail: 16,
   regionMerging: 2,
   denoise: 0,
+  gradientSensitivity: 6,
+  gradientComplexity: 6,
+  seamGuard: 0.4,
 }

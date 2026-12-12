@@ -42,9 +42,12 @@ export function serializeSvg(doc: VectorDocument, options: SerializeOptions = {}
     out += `${pad(1)}</defs>${nl}`
   }
 
-  out += `${pad(1)}<g id="artwork">${nl}`
+  // The seam guard's width is the same for every shape that has one, so it is set
+  // once on the group; each such path then names its own fill as its stroke.
+  const seam = doc.seamGuard && doc.seamGuard > 0 ? ` stroke-width="${formatNumber(doc.seamGuard, 3)}" stroke-linejoin="round"` : ''
+  out += `${pad(1)}<g id="artwork"${seam}>${nl}`
   for (const shape of visible) {
-    out += `${pad(2)}${pathElement(shape, gradientIds, n)}${nl}`
+    out += `${pad(2)}${pathElement(shape, gradientIds, n, seam !== '' && shape.seamGuard === true)}${nl}`
   }
   out += `${pad(1)}</g>${nl}</svg>${nl}`
   return out
@@ -70,16 +73,19 @@ function gradientElement(
   return out + `${pad(2)}${close}${nl}`
 }
 
-function pathElement(shape: Shape, gradientIds: Map<number, string>, n: (v: number) => string): string {
+function pathElement(shape: Shape, gradientIds: Map<number, string>, n: (v: number) => string, stroked: boolean): string {
   if (!/^[A-Za-z][A-Za-z0-9_-]*$/.test(shape.id)) {
     throw new Error(`Invalid shape id: ${JSON.stringify(shape.id)}`)
   }
   let fill: string
   if (shape.fill.kind === 'gradient') {
-    fill = ` fill="url(#${gradientIds.get(shape.fill.ref)})"`
+    const paint = `url(#${gradientIds.get(shape.fill.ref)})`
+    fill = ` fill="${paint}"` + (stroked ? ` stroke="${paint}"` : '')
   } else {
     const c = shape.fill.color
-    fill = ` fill="${hex(c)}"` + (c.a < 1 ? ` fill-opacity="${formatNumber(c.a, 3)}"` : '')
+    const opacity = c.a < 1 ? formatNumber(c.a, 3) : ''
+    fill = ` fill="${hex(c)}"` + (opacity ? ` fill-opacity="${opacity}"` : '')
+    if (stroked) fill += ` stroke="${hex(c)}"` + (opacity ? ` stroke-opacity="${opacity}"` : '')
   }
   const rule = shape.subpaths.length > 1 ? ' fill-rule="evenodd"' : ''
   const d = shape.subpaths.map((sp) => subpathData(sp, n)).join('')

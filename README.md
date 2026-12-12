@@ -2,7 +2,7 @@
 
 An intelligent raster-to-vector reconstruction studio. VectorFlow aims to turn raster images (PNG, JPG, WebP) into clean, lightweight, editable SVG, by reconstructing the underlying shapes and gradients of an image instead of tracing its pixels.
 
-> **Status: milestones 0 and 1 of 6 complete.** The engine vectorizes flat-colour artwork and passes its flat test corpus. Gradients, the studio interface and export are not built yet, so there is no usable app: the engine runs from tests and the corpus report only.
+> **Status: milestones 0 to 2 of 6 complete.** The engine vectorizes flat colours, thin lines, and linear and radial gradients, and passes its whole test corpus. The studio interface and export are not built yet, so there is no usable app: the engine runs from tests and the corpus report only.
 
 ## Why
 
@@ -16,7 +16,7 @@ Conventional tracing tools tend to produce too many anchor points, jagged curves
 
 ## Pipeline
 
-Stages 2, 4 and 5 exist for flat colours. Gradient reconstruction (stage 3) is next.
+All five stages exist in the engine. The interface around them is next.
 
 1. **Analysis and preprocessing**: edge-preserving filtering, alpha handling, perceptual colour space (Oklab).
 2. **Region segmentation**: spatially aware, gradient-aware grouping of pixels into meaningful regions.

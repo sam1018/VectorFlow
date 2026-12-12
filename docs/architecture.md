@@ -2,7 +2,7 @@
 
 This document turns the [design brief](design-brief.md) into concrete engineering decisions. The brief says what the product should do; this says how v1 will be built, what is deferred, and how we will know it works.
 
-Status: milestones 0 and 1 are implemented; section 13 records what was built, what changed from this plan, and what is still missing. The rest is proposed. Numeric targets are starting points to be tuned against the test corpus.
+Status: milestones 0, 1 and 2 are implemented; section 13 records what was built, what changed from this plan, and what is still missing. The rest is proposed. Numeric targets are starting points to be tuned against the test corpus.
 
 ## 1. Decisions at a glance
 
@@ -290,7 +290,7 @@ Corpus tests run in Vitest under Node and in CI on every push. A metrics table i
 |---|---|---|
 | M0 (done) | Scaffold, corpus, metrics harness, baseline runs, CI | Corpus renders, metrics run, baseline numbers are recorded, and a trivial tracer fails the targets visibly |
 | M1 (done) | Flat pipeline: S1, S3 without gradients, S4, S5, S7, S8 | Flat corpus meets similarity, anchor and topology targets |
-| M2 | Gradients and alpha: S6, stacked output, seam guard | Gradient corpus meets count, type and angle targets |
+| M2 (done) | Gradients and alpha: S6, stacked output, seam guard | Gradient corpus meets count, type and angle targets |
 | M3 | Studio: import, worker, controls, compare modes, X-Ray, statistics | Every control changes real output; the UI stays responsive during runs |
 | M4 | Export, quality inspector, run snapshots | Exports pass the independent render check |
 | M5 | Auto mode, presets, large-image and performance hardening | Speed targets met; Auto picks the expected preset across the corpus |
@@ -349,7 +349,6 @@ The thresholds behind these numbers were tuned on this corpus, which is small an
 - **Small text and tiny details.** Letters a few pixels tall are only partly recovered.
 - **Intersection check (S5 step 4).** Fitted edges are not yet tested against each other, so a very loose tolerance could make neighbouring shapes cross.
 - **Palette limit (S3 step 6)** and **background detection (S7)**: deferred to M3, when their controls exist.
-- **Seam guard and general stacking (S7)**: still M2. Side-by-side shapes can show hairline seams.
 - **Quality levels**: only the Balanced behaviour exists.
 - **More real images.** Four images are a start, not a test set, and only one of them can be published.
 
@@ -370,7 +369,7 @@ Curve fitting gained one rule: a span is priced both with its straight runs as l
 
 **Corpus.** A ninth flat case, `thin-lines` (strokes about 1.25 px wide at 256 px), is enforced. VectorFlow reproduces its 22 anchors exactly at 1024 px and meets every target at 256 px, where VTracer loses most of the lines (SSIM 0.917).
 
-**Real images**, each at its own resolution, VectorFlow with denoise 16 against VTracer at its defaults. Only the first is in the repository; the other three are examples held locally in the git-ignored `data/local/` because they cannot be redistributed:
+**Real images** as they stood at that point (current numbers are under milestone 2), each at its own resolution, VectorFlow with denoise 16 against VTracer at its defaults. Only the first is in the repository; the other three are examples held locally in the git-ignored `data/local/` because they cannot be redistributed:
 
 | Image | VectorFlow SSIM | VectorFlow anchors | VTracer SSIM | VTracer anchors |
 |---|---|---|---|---|
@@ -381,4 +380,46 @@ Curve fitting gained one rule: a span is priced both with its straight runs as l
 
 Fidelity is now level with VTracer, slightly ahead on three images and slightly behind on one, with roughly a fifth to an eighth of the anchors. Without denoising VectorFlow is a little lower (0.984, 0.961, 0.923, 0.953). SSIM rewards reproducing a JPEG's soft edges, which a clean vector deliberately does not do, so these numbers understate both tracers.
 
-Seen by eye, the largest remaining loss is gradients: in the bird logo, a wing of separately shaded feathers comes out as one flat shape. That is milestone 2.
+Seen by eye, the largest remaining loss at that point was gradients: in the bird logo, a wing of separately shaded feathers came out as one flat shape.
+
+### Milestone 2: gradients
+
+Built: fill fitting (S6), splitting of regions that mix several shadings, gradient-aware edge location, and the seam guard.
+
+**Fill fitting.** Each region gets the simplest fill that fits: flat, linear gradient, or radial gradient. Fitting uses interior pixels only, in gamma-encoded sRGB, the space SVG interpolates stops in.
+
+- *Linear.* The direction is found by search, not from local colour differences: for a trial direction, pixels are binned by their position along it, and the direction that makes colour most nearly a function of that position alone wins. This makes no assumption about the profile, so it handles any number of stops, and it is not thrown off by 8-bit quantization the way local differences are.
+- *Radial.* The same test, with distance from a trial centre in place of position along a line. The centre starts at the middle of the region and walks downhill.
+- *Stops.* The binned colour profile is simplified to its corners, as a polyline, up to the Gradient Complexity limit. Stop colours are then solved by least squares over every sample.
+- *Choice.* A gradient is used only if its residual is within Gradient Sensitivity and under 60% of the flat residual. Linear is preferred unless radial is clearly better.
+
+**Noise allowance.** Residuals are judged against each region's own noise level, measured as the typical difference between a pixel and the mean of its four neighbours, which is zero for flat colour and smooth gradients alike. It is per region because JPEG noise is uneven: strong around detail, absent in open background. A whole-image estimate came out as zero on an image that was mostly clean background.
+
+**Splitting mixed regions.** Segmentation joins neighbouring pixels of nearly the same colour, so two differently shaded shapes whose colours meet somewhere along their boundary leak into one region; in the bird logo a whole wing of feathers did. Such a region is recognizable afterwards because no fill fits it. It is divided by growing planes: a piece starts from a smooth patch, fits colour as a linear function of position, and spreads to every connected pixel that function predicts, refitting as it grows. Borders between pieces are then settled pixel by pixel, and pieces that turn out to share one shading are rejoined.
+
+**Edges of gradient shapes.** Locating an edge means reading a boundary pixel as a blend of the two regions' colours. Those colours now come from each region's fill evaluated at that pixel, not from the region's mean, which is wrong everywhere in a gradient but its middle. This is what brought the radial case from hundreds of anchors down to 8.
+
+**Seam guard.** Renderers leave a hairline between two abutting anti-aliased shapes, through which whatever lies beneath shows. A shape now gets a 0.4 px stroke in its own fill when, and only when, an opaque shape painted later lies alongside it. The stroke reaches under the neighbour and closes the gap. Applied to every shape it made clean artwork slightly worse, by fattening shapes that had no seam to hide; applied selectively it leaves the corpus unchanged and lifts every real image (the interior illustration from SSIM 0.931 to 0.949). `seamGuard: 0` gives pure abutting geometry.
+
+**Corpus.** All 13 cases, flat and gradient, meet every target at both sizes, and CI enforces all of them. At 1024 px every case reproduces its ground-truth anchor count, and each gradient case comes out as the right type with the right direction.
+
+**Real images**, each at its own resolution, both tracers at default settings:
+
+| Image | VectorFlow SSIM | Anchors | Shapes | SVG size | VTracer SSIM | Anchors | Shapes | SVG size |
+|---|---|---|---|---|---|---|---|---|
+| cartoon-boy-arms-crossed | 0.989 | 2,344 | 209 | 110 KB | 0.986 | 9,592 | 883 | 348 KB |
+| gradient-bird-logo | 0.969 | 1,184 | 146 | 50 KB | 0.956 | 5,490 | 474 | 196 KB |
+| interior-woman-plants | 0.942 | 3,605 | 414 | 142 KB | 0.927 | 15,832 | 1,244 | 562 KB |
+| logo-designing-banner | 0.960 | 4,216 | 393 | 208 KB | 0.958 | 20,024 | 1,779 | 688 KB |
+
+VectorFlow is now ahead of VTracer on fidelity for all four, with about a quarter of the anchors and a third of the file size. With denoise 16 it scores 0.990, 0.969, 0.949 and 0.964. Four images, three of them held locally, is still a small sample.
+
+**Speed.** About 0.3 s for a 1024×1024 corpus image and 0.5 to 0.7 s for the real images, in Node on an Apple-silicon laptop. Fill fitting is the largest new cost.
+
+**Deviations and limits.**
+
+- General stacking, where a shape extends under any later-painted neighbour, was not built. Hole dropping covers nested shapes and the seam guard covers side-by-side ones. The stroke does widen a guarded shape by 0.2 px along its other edges.
+- Splitting uses planes, so a region that mixes several multi-stop or radial gradients is cut into more pieces than it should be.
+- Borders between split pieces follow noisy pixel boundaries and can be ragged.
+- A gradient whose direction changes within one shape has no SVG equivalent and is approximated by pieces.
+- Elliptical and off-centre-focus radial gradients are not fitted.

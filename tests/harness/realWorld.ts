@@ -21,6 +21,7 @@ const engine = (name: string, params: Partial<Params>): Contender => ({
 const CONTENDERS: Contender[] = [
   engine('VectorFlow', {}),
   engine('VectorFlow, denoise 16', { denoise: 16 }),
+  engine('VectorFlow, denoise 16, no seam guard', { denoise: 16, seamGuard: 0 }),
   { name: 'VTracer (default)', run: async (_image, png) => vtracerVectorize(png) },
 ]
 

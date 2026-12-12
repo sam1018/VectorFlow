@@ -1,5 +1,6 @@
 import type { RasterImage } from '../model/document'
 import type { Edge } from './planarMap'
+import { fillColorAt, type FillModel } from './fills'
 import type { Segmentation } from './segment'
 
 export interface EdgeSamples {
@@ -19,16 +20,16 @@ const REACH = 2
  * anti-aliased edge actually lies. That position follows from coverage: if the region
  * on the far side covers a total of c pixels out of the 2 x REACH pixels straddling
  * the crack, the edge sits REACH - c pixels past it. Coverage of a pixel is read from
- * its colour as a blend of the two regions' colours, in premultiplied sRGB, the space
- * renderers blend in.
+ * its colour as a blend of the two regions' fills at that pixel, in premultiplied
+ * sRGB, the space renderers blend in.
  *
  * Cracks that run across the local direction of the edge (the risers of a staircase)
  * are skipped: the estimate assumes the edge crosses the pixel column once.
  *
  * A region only a pixel or two thick is handled as a whole: see `thinEdge`.
  */
-export function sampleEdge(edge: Edge, seg: Segmentation, image: RasterImage): EdgeSamples {
-  const { width: w, height: h, labels, regions } = seg
+export function sampleEdge(edge: Edge, seg: Segmentation, image: RasterImage, fills: FillModel[]): EdgeSamples {
+  const { width: w, height: h, labels } = seg
   const { data } = image
   const vw = w + 1
   const verts = edge.verts
@@ -42,9 +43,14 @@ export function sampleEdge(edge: Edge, seg: Segmentation, image: RasterImage): E
    * Reads pixel p as a blend of the colours of regions `from` and `to`. Returns the
    * share of `to` (0 to 1) and how far the pixel is from being such a blend at all.
    */
+  const a = new Float64Array(4)
+  const b = new Float64Array(4)
   const mix = (p: number, from: number, to: number): { share: number; residual: number } => {
-    const a = regions[from].mean
-    const b = regions[to].mean
+    // Each region's colour at this pixel, which for a gradient depends on where the pixel is.
+    const x = (p % w) + 0.5
+    const y = Math.floor(p / w) + 0.5
+    fillColorAt(fills[from], x, y, a)
+    fillColorAt(fills[to], x, y, b)
     const i = p * 4
     const alpha = data[i + 3] / 255
     const c = [(data[i] / 255) * alpha, (data[i + 1] / 255) * alpha, (data[i + 2] / 255) * alpha, alpha]

@@ -61,6 +61,13 @@ export interface Shape {
   approximated: boolean
   /** Deviation of the fitted outline from the traced boundary, in pixels. */
   fitError: { max: number; rms: number }
+  /**
+   * True when a shape painted later lies alongside this one. Renderers leave a
+   * hairline gap between two abutting anti-aliased shapes; when the document has a
+   * seam guard, this shape gets a thin stroke in its own fill, which reaches under
+   * the neighbour and closes the gap.
+   */
+  seamGuard?: boolean
 }
 
 export interface VectorDocument {
@@ -70,4 +77,9 @@ export interface VectorDocument {
   gradients: Gradient[]
   /** Paint order, back to front. */
   shapes: Shape[]
+  /**
+   * Width, in document units, of the stroke drawn around shapes flagged `seamGuard`.
+   * 0 or absent is none.
+   */
+  seamGuard?: number
 }

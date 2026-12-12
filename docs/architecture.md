@@ -13,7 +13,8 @@ Status: proposed, nothing implemented yet. Numeric targets are starting points t
 | Engine output | A typed `VectorDocument`, not an SVG string. The serializer, X-Ray view, statistics and inspector all read the same document. |
 | Segmentation | Piecewise-smooth: regions are grown by local colour continuity, so a gradient is one region from the start. |
 | Topology | Planar map. Every boundary between two regions is traced and curve-fitted exactly once and shared by both. |
-| Curve fitting | In-house corner detection plus Schneider cubic fitting. Potrace is not used (bilevel only, GPL). |
+| Curve fitting | In-house corner detection plus Schneider cubic fitting. |
+| Third-party code | The core pipeline (segmentation, boundary tracing, curve and fill fitting) is owned in-house. Libraries are used around it, and existing tracers serve as test baselines (section 2.1). |
 | Gradients | Linear (multi-stop) and concentric radial, fitted in sRGB because that is the space SVG interpolates in. |
 | Colour distances | Oklab for all perceptual comparisons. |
 | Testing | Ground-truth corpus: hand-written SVGs rasterized to PNG, vectorized, then compared. Built first, before the engine. |
@@ -39,6 +40,30 @@ docs/
 `src/engine` gets its own `tsconfig` with `lib: ["ES2022"]` and no DOM types, so an accidental DOM dependency fails to compile. This is what keeps the engine independently testable.
 
 Tooling: Vite, React, TypeScript, Tailwind CSS, Zustand for state, Vitest for tests, `@resvg/resvg-js` (dev only) to rasterize SVGs in Node, SVGO for minified export.
+
+### 2.1 Third-party library policy
+
+**Own the core pipeline.** An existing tracer is a sealed pipeline: pixels in, finished paths out. The three things meant to set VectorFlow apart all happen inside that pipeline, so they cannot be added from outside:
+
+- Gradient-aware segmentation. Tracers that cluster by colour first have already banded the gradient by the time any later step runs.
+- Shared boundaries. Tracers that outline each shape independently never give neighbours the same geometry.
+- Corner and tangent constraints at junctions, which need access to the curve fitter's internals.
+
+Candidates considered for the core, and why each is not used there:
+
+| Library | Reason |
+|---|---|
+| Potrace | Two-colour only; GPL, which would force this project's licence |
+| VTracer | Capable colour tracer, but no gradient fitting and no shared edges |
+| imagetracerjs | Unmaintained; traces each colour layer independently |
+| OpenCV.js | Primitives, not a tracer; multi-megabyte download; its contour finder works per region |
+| Paper.js | Has curve simplification, but expects a canvas and exposes no junction-tangent control |
+
+**Use libraries everywhere else.** Anything that is not a differentiator should come from a maintained dependency: SVGO for minified export, resvg for rendering in tests, and the usual UI and build tooling. A small, well-scoped library for a primitive inside the pipeline is acceptable when it is maintained, permissively licensed, runs in a worker, and does not hide a step we need to control.
+
+**Use existing tracers as baselines.** The brief claims better results than conventional tracers, so that claim is measured (section 8). Baseline tools run only as development-time external programs. They are never bundled or linked into the app, so their licences do not affect it.
+
+This is a v1 position, not a permanent rule. If a stage proves hard to get right and a library does it well, that stage can be swapped, since every stage is a pure function behind a typed interface.
 
 ## 3. Engine contract
 
@@ -225,6 +250,8 @@ Built in milestone 0, before any engine stage.
 | Independent render | exported SVG rasterized by resvg in Node matches the browser-measured similarity within a small margin |
 | Speed | 1024×1024 in under 3 s Balanced and under 0.5 s Fast Preview on a mid-range laptop |
 
+**Baselines.** The same corpus is run through VTracer (colour images) and Potrace (two-colour images only) at their default settings and at a tuned setting, and the same metrics are recorded: similarity, anchors, shapes and byte size. VectorFlow is expected to match or beat the better baseline on similarity with fewer anchors on the flat set, and to beat it clearly on shape count for the gradient set, where baselines produce bands. Results are reported side by side, including the cases where a baseline wins. The exact packages or binaries used to run the baselines are chosen in M0.
+
 Corpus tests run in Vitest under Node and in CI on every push. A metrics table is written per run so regressions are visible in review.
 
 ## 9. User interface
@@ -246,7 +273,7 @@ Corpus tests run in Vitest under Node and in CI on every push. A metrics table i
 | Overlapping controls | Seven sliders, three toggles | One control per parameter, so each has a visible, distinct effect |
 | Rename, reorder, merge colours, lock colours | Deferred | Needs stable shape identity across reruns, which v1 does not have |
 | Meaningful `<g>` groups | Single artwork group in paint order | Semantic grouping needs the advisor or heuristics not yet designed |
-| OpenCV.js, Potrace, Paper.js | Not used | Size, licence, or DOM dependence; the needed algorithms are small enough to own |
+| OpenCV.js, Potrace, Paper.js as candidate dependencies | Not used in the core pipeline; VTracer and Potrace are used as test baselines | None of them supports gradient fitting or shared boundaries, and those cannot be added from outside (section 2.1) |
 | WebAssembly | Not in v1 | Decide from profiling, not in advance |
 | Testing in the last phase | First milestone | The engine is the product and needs a measurable target from day one |
 
@@ -254,7 +281,7 @@ Corpus tests run in Vitest under Node and in CI on every push. A metrics table i
 
 | | Deliverable | Done when |
 |---|---|---|
-| M0 | Scaffold, corpus, metrics harness, CI | Corpus renders, metrics run, and a trivial tracer fails the targets visibly |
+| M0 | Scaffold, corpus, metrics harness, baseline runs, CI | Corpus renders, metrics run, baseline numbers are recorded, and a trivial tracer fails the targets visibly |
 | M1 | Flat pipeline: S1, S3 without gradients, S4, S5, S7, S8 | Flat corpus meets similarity, anchor and topology targets |
 | M2 | Gradients and alpha: S6, stacked output, seam guard | Gradient corpus meets count, type and angle targets |
 | M3 | Studio: import, worker, controls, compare modes, X-Ray, statistics | Every control changes real output; the UI stays responsive during runs |

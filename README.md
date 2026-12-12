@@ -2,7 +2,7 @@
 
 An intelligent raster-to-vector reconstruction studio. VectorFlow aims to turn raster images (PNG, JPG, WebP) into clean, lightweight, editable SVG, by reconstructing the underlying shapes and gradients of an image instead of tracing its pixels.
 
-> **Status: milestones 0 to 4 of 6 complete.** The studio is usable: open an image, adjust the controls, compare the result with the original, inspect the paths in X-Ray, check the quality figures, keep results to compare, and export readable or minified SVG. Auto mode and performance hardening are still to come.
+> **Status: all six planned milestones are complete.** The studio opens an image, chooses settings for it, traces it in well under a second at typical sizes, and lets you adjust, compare, inspect and export. See [what is and is not built](docs/architecture.md#where-v1-stands).
 
 ## Why
 
@@ -24,21 +24,23 @@ All five stages exist in the engine.
 4. **Curve fitting**: contour simplification and cubic Bézier fitting with corner detection.
 5. **SVG generation and optimisation**: grouped layers, reusable gradient definitions, consistent precision.
 
-## Planned features
+## Features
 
-- Presets and strategies for flat logos, icons, gradient art, line art, and detailed illustrations, with an Auto mode.
-- Controls for smoothness, node reduction, corner threshold, tolerance, palette, and gradient sensitivity.
-- Comparison workspace: side by side, before/after slider, and onion-skin overlay.
-- X-Ray mode showing the actual paths, anchor points, and control handles of the generated SVG.
-- Layer and shape inspector, plus a quality report comparing fidelity against complexity.
-- Optional AI-assisted reconstruction through a server-side API; the app stays fully usable without it.
+- Auto mode that measures the image and chooses settings, plus presets for flat logos, minimal icons, gradient art and detailed illustrations.
+- Controls for detail, region merging, colour limit, curve tolerance, corner threshold, gradient sensitivity and stops, noise reduction and seam guard.
+- Comparison workspace: side by side, before/after slider, and onion-skin overlay, under one shared zoom and pan.
+- X-Ray mode showing the actual paths, anchor points and control handles of the generated SVG.
+- Shape inspector, a quality report measured on the real export, and snapshots for comparing fidelity against complexity.
+- Readable or minified SVG export, by download or copy.
 
-## Planned stack
+Not built: centreline tracing for line art (thin lines come out as filled outlines), AI-assisted reconstruction, undo and redo.
 
-- React, TypeScript, Tailwind CSS
-- HTML5 Canvas and SVG rendering
-- Web Workers (and WebAssembly where it pays off) for the processing engine
-- Optional lightweight backend for the AI mode
+## Stack
+
+- React, TypeScript, Tailwind CSS, Zustand
+- An engine in plain TypeScript with no DOM access, run in a Web Worker
+- SVGO for minified export
+- Vitest, resvg and Playwright for testing
 
 ## Using the studio
 
@@ -47,7 +49,7 @@ npm install
 npm run dev
 ```
 
-Then open the address it prints. Drop an image onto the window, or choose one. Everything runs in the browser; the image is not uploaded anywhere.
+Then open the address it prints. Drop an image onto the window, or choose one. Everything runs in the browser; the image is not uploaded anywhere. Settings are chosen automatically from the image; every one can be changed afterwards.
 
 ## Development
 

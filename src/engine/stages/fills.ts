@@ -23,7 +23,9 @@ export type FillModel = (
 }
 
 /** At most this many interior pixels of a region are used to fit its fill. */
-const MAX_SAMPLES = 4096
+const MAX_SAMPLES = 1536
+/** The first, coarse pass of each search looks at this many of them. */
+const COARSE_SAMPLES = 384
 /** Fewer interior pixels than this and a gradient is not attempted. */
 const MIN_SAMPLES = 24
 /** A region whose colours stay this close (RMS, 8-bit levels) to their mean is flat, whatever a gradient might gain. */
@@ -53,6 +55,10 @@ export function fitFills(
   const { data } = image
   const n = w * h
 
+  // Pixel lists are only gathered for the regions that are going to be fitted.
+  const wanted = new Uint8Array(regions.length)
+  for (const region of regions) wanted[region.id] = previous && only && !only.has(region.id) ? 0 : 1
+
   // Interior pixels per region, in one pass.
   const interior: number[][] = regions.map(() => [])
   for (let y = 0, p = 0; y < h; y++) {
@@ -60,13 +66,15 @@ export function fitFills(
       // Pixels on the image border are left out too, so every interior pixel has four neighbours.
       if (x === 0 || y === 0 || x + 1 === w || y + 1 === h) continue
       const l = labels[p]
-      if (labels[p - 1] !== l || labels[p + 1] !== l || labels[p - w] !== l || labels[p + w] !== l) continue
+      if (!wanted[l] || labels[p - 1] !== l || labels[p + 1] !== l || labels[p - w] !== l || labels[p + w] !== l) continue
       interior[l].push(p)
     }
   }
   // Extent of each whole region, boundary pixels included, for placing gradient ends.
   const all: number[][] = regions.map(() => [])
-  if (params.gradientSensitivity > 0) for (let p = 0; p < n; p++) all[labels[p]].push(p)
+  if (params.gradientSensitivity > 0) {
+    for (let p = 0; p < n; p++) if (wanted[labels[p]]) all[labels[p]].push(p)
+  }
 
   return regions.map((region) => {
     if (previous && only && !only.has(region.id)) return previous[region.id]
@@ -107,8 +115,11 @@ export function fitFills(
     const maxStops = Math.max(2, Math.round(params.gradientComplexity))
     const extent = all[region.id]
     const linear = fitLinear(xs, ys, cs, extent, w, maxStops, noise)
-    const radial = fitRadial(xs, ys, cs, extent, w, maxStops, noise)
-    // Prefer the linear gradient unless the radial one is clearly better.
+    // A radial gradient is only preferred when clearly better, and nothing can be
+    // clearly better than a fit that is already down at the noise. Skipping the
+    // radial search then saves most of the time spent on shaded artwork.
+    const atNoiseFloor = linear.residual <= FLAT_ENOUGH + noise * 1.2
+    const radial = atNoiseFloor ? linear : fitRadial(xs, ys, cs, extent, w, maxStops, noise)
     const best = radial.residual < linear.residual * 0.8 ? radial : linear
     if (best.residual <= allowed && best.residual < flatResidual * WORTHWHILE) {
       return { ...best, approximated: false }
@@ -199,8 +210,7 @@ type GradientFit = Extract<FillModel, { kind: 'linear' | 'radial' }>
  * measures how well "colour depends only on t" holds, with no assumption about
  * the shape of the profile, so it works for any number of stops.
  */
-function profileSquares(t: Float64Array, cs: Float64Array, lo: number, hi: number, sums: Float64Array, counts: Int32Array): number {
-  const count = t.length
+function profileSquares(t: Float64Array, cs: Float64Array, count: number, lo: number, hi: number, sums: Float64Array, counts: Int32Array): number {
   const scale = hi > lo ? PROFILE_BINS / (hi - lo) : 0
   sums.fill(0)
   counts.fill(0)
@@ -220,10 +230,10 @@ function profileSquares(t: Float64Array, cs: Float64Array, lo: number, hi: numbe
   return squares
 }
 
-function range(t: Float64Array): [number, number] {
+function range(t: Float64Array, count = t.length): [number, number] {
   let lo = Infinity
   let hi = -Infinity
-  for (let i = 0; i < t.length; i++) {
+  for (let i = 0; i < count; i++) {
     if (t[i] < lo) lo = t[i]
     if (t[i] > hi) hi = t[i]
   }
@@ -235,12 +245,15 @@ function fitLinear(xs: Float64Array, ys: Float64Array, cs: Float64Array, extent:
   const t = new Float64Array(count)
   const sums = new Float64Array(PROFILE_BINS * 4)
   const counts = new Int32Array(PROFILE_BINS)
-  const cost = (theta: number): number => {
+  // The samples are in scattered order, so the first few hundred are themselves an
+  // even sample: enough to find roughly the right direction before using them all.
+  const coarse = Math.min(count, COARSE_SAMPLES)
+  const cost = (theta: number, use = count): number => {
     const cos = Math.cos(theta)
     const sin = Math.sin(theta)
-    for (let i = 0; i < count; i++) t[i] = xs[i] * cos + ys[i] * sin
-    const [lo, hi] = range(t)
-    return profileSquares(t, cs, lo, hi, sums, counts)
+    for (let i = 0; i < use; i++) t[i] = xs[i] * cos + ys[i] * sin
+    const [lo, hi] = range(t, use)
+    return profileSquares(t, cs, use, lo, hi, sums, counts)
   }
 
   // Scan every direction, then narrow in on the best. A direction and its opposite
@@ -249,7 +262,7 @@ function fitLinear(xs: Float64Array, ys: Float64Array, cs: Float64Array, extent:
   let best = 0
   let bestCost = Infinity
   for (let k = 0; k < 36; k++) {
-    const c = cost(k * STEP)
+    const c = cost(k * STEP, coarse)
     if (c < bestCost) {
       bestCost = c
       best = k * STEP
@@ -287,13 +300,13 @@ function fitRadial(xs: Float64Array, ys: Float64Array, cs: Float64Array, extent:
   const t = new Float64Array(count)
   const sums = new Float64Array(PROFILE_BINS * 4)
   const counts = new Int32Array(PROFILE_BINS)
-  const cost = (cx: number, cy: number): number => {
+  const cost = (cx: number, cy: number, use: number): number => {
     let hi = 0
-    for (let i = 0; i < count; i++) {
+    for (let i = 0; i < use; i++) {
       t[i] = Math.hypot(xs[i] - cx, ys[i] - cy)
       if (t[i] > hi) hi = t[i]
     }
-    return profileSquares(t, cs, 0, hi, sums, counts)
+    return profileSquares(t, cs, use, 0, hi, sums, counts)
   }
 
   // Start from the middle of the region and walk downhill, halving the step when stuck.
@@ -301,9 +314,15 @@ function fitRadial(xs: Float64Array, ys: Float64Array, cs: Float64Array, extent:
   const [y0, y1] = range(ys)
   let cx = (x0 + x1) / 2
   let cy = (y0 + y1) / 2
-  let current = cost(cx, cy)
+  // Large steps on a few hundred samples, then the last pixel or two on all of them.
+  let use = Math.min(count, COARSE_SAMPLES)
+  let current = cost(cx, cy, use)
   let step = Math.max(x1 - x0, y1 - y0) / 8
   while (step > 0.1) {
+    if (use < count && step <= 2) {
+      use = count
+      current = cost(cx, cy, use)
+    }
     let moved = false
     for (const [dx, dy] of [
       [step, 0],
@@ -311,7 +330,7 @@ function fitRadial(xs: Float64Array, ys: Float64Array, cs: Float64Array, extent:
       [0, step],
       [0, -step],
     ]) {
-      const c = cost(cx + dx, cy + dy)
+      const c = cost(cx + dx, cy + dy, use)
       if (c < current) {
         current = c
         cx += dx

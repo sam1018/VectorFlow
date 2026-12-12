@@ -1,5 +1,5 @@
 import { create } from 'zustand'
-import { PRESETS, type Params, type RGBA, type Similarity, type StageId, type VectorDocument, type VectorResult } from '../engine'
+import { PRESETS, type Params, type Recommendation, type RGBA, type Similarity, type StageId, type VectorDocument, type VectorResult } from '../engine'
 import { DEFAULT_EXPORT, type ExportOptions } from '../export/exportSvg'
 import { Cancelled, Vectorizer } from '../worker/client'
 import { loadImageFile, type Source } from './importImage'
@@ -29,12 +29,20 @@ export interface Snapshot {
 
 const MAX_SNAPSHOTS = 8
 
+/** The preset entry that lets the engine choose settings from the image. */
+export const AUTO = 'auto'
+
 interface State {
   source: Source | null
   /** Why opening the last file failed, if it did. */
   openError: string | null
   params: Params
+  /** A preset id, or AUTO. */
   presetId: string
+  /** With AUTO: what was chosen for this image and why. Null until the first trace. */
+  autoChoice: Recommendation | null
+  /** With AUTO: true while the next trace should choose the settings afresh. */
+  autoPending: boolean
   status: 'empty' | 'running' | 'done' | 'failed' | 'cancelled'
   stage: StageId | null
   runError: string | null
@@ -85,7 +93,9 @@ export const useStudio = create<State>((set, get) => ({
   source: null,
   openError: null,
   params: PRESETS[0].params,
-  presetId: PRESETS[0].id,
+  presetId: AUTO,
+  autoChoice: null,
+  autoPending: true,
   status: 'empty',
   stage: null,
   runError: null,
@@ -115,7 +125,18 @@ export const useStudio = create<State>((set, get) => ({
       const source = await loadImageFile(file)
       vectorizer.cancel()
       // Snapshots belong to the image they were made from.
-      set({ source, openError: null, result: null, edits: {}, selected: null, similarity: null, snapshots: [], fitRequest: get().fitRequest + 1 })
+      set({
+        source,
+        openError: null,
+        result: null,
+        edits: {},
+        selected: null,
+        similarity: null,
+        snapshots: [],
+        fitRequest: get().fitRequest + 1,
+        // With Auto, a new image gets its own choice, even if the sliders were moved for the last one.
+        ...(get().presetId === AUTO ? { autoPending: true, autoChoice: null } : {}),
+      })
       get().run()
     } catch (error) {
       set({ openError: error instanceof Error ? error.message : String(error) })
@@ -123,29 +144,44 @@ export const useStudio = create<State>((set, get) => ({
   },
 
   setParam(key, value) {
-    set({ params: { ...get().params, [key]: value } })
+    // Moving a control takes over from Auto for this image.
+    set({ params: { ...get().params, [key]: value }, autoPending: false })
     // Wait for the slider to settle before starting a run.
     clearTimeout(timer)
     timer = setTimeout(() => get().run(), 150)
   },
 
   applyPreset(id) {
+    if (id === AUTO) {
+      set({ presetId: AUTO, autoPending: true })
+      get().run()
+      return
+    }
     const preset = PRESETS.find((p) => p.id === id)
     if (!preset) return
-    set({ presetId: id, params: preset.params })
+    set({ presetId: id, params: preset.params, autoPending: false })
     get().run()
   },
 
   run() {
     clearTimeout(timer)
-    const { source, params } = get()
+    const { source, params, presetId, autoPending } = get()
     if (!source) return
     const started = performance.now()
     set({ status: 'running', stage: null, runError: null })
     vectorizer
-      .run(source.image, params, (stage) => set({ stage }))
-      .then((result) => {
-        set({ status: 'done', stage: null, result, elapsed: performance.now() - started, edits: {}, selected: null })
+      .run(source.image, params, presetId === AUTO && autoPending, (stage) => set({ stage }))
+      .then(({ result, choice }) => {
+        set({
+          status: 'done',
+          stage: null,
+          result,
+          elapsed: performance.now() - started,
+          edits: {},
+          selected: null,
+          // The sliders show what Auto chose, and can be moved from there.
+          ...(choice ? { params: choice.params, autoChoice: choice, autoPending: false } : {}),
+        })
       })
       .catch((error: unknown) => {
         // A run replaced by a newer one is not a failure; the newer run owns the status.
@@ -169,14 +205,14 @@ export const useStudio = create<State>((set, get) => ({
   },
 
   keepSnapshot(numbers) {
-    const { result, params, presetId, edits, hideBackground, similarity, snapshots } = get()
+    const { result, params, presetId, autoChoice, edits, hideBackground, similarity, snapshots } = get()
     if (!result) return
-    const preset = PRESETS.find((p) => p.id === presetId) ?? PRESETS[0]
-    const changed = (Object.keys(params) as (keyof Params)[]).some((key) => params[key] !== preset.params[key])
+    const base = baseline(presetId, autoChoice)
+    const changed = (Object.keys(params) as (keyof Params)[]).some((key) => params[key] !== base.params[key])
     const id = nextSnapshot++
     const snapshot: Snapshot = {
       id,
-      name: `${id}. ${preset.name}${changed ? ', adjusted' : ''}`,
+      name: `${id}. ${base.name}${changed ? ', adjusted' : ''}`,
       params,
       presetId,
       result,
@@ -194,6 +230,7 @@ export const useStudio = create<State>((set, get) => ({
     clearTimeout(timer)
     vectorizer.cancel()
     set({
+      autoPending: false,
       params: snapshot.params,
       presetId: snapshot.presetId,
       result: snapshot.result,
@@ -211,6 +248,16 @@ export const useStudio = create<State>((set, get) => ({
     set({ snapshots: get().snapshots.filter((s) => s.id !== id) })
   },
 }))
+
+/** The settings a preset choice stands for, to tell whether the controls have been moved since. */
+export function baseline(presetId: string, autoChoice: Recommendation | null): { name: string; params: Params } {
+  if (presetId === AUTO) {
+    const chosen = PRESETS.find((p) => p.id === autoChoice?.presetId)
+    return { name: chosen ? `Auto (${chosen.name})` : 'Auto', params: autoChoice?.params ?? PRESETS[0].params }
+  }
+  const preset = PRESETS.find((p) => p.id === presetId) ?? PRESETS[0]
+  return { name: preset.name, params: preset.params }
+}
 
 /** The document as it should be shown and exported: the engine's result with the inspector's changes applied. */
 export function applyEdits(doc: VectorDocument, edits: Record<string, ShapeEdit>, hideBackground: boolean): VectorDocument {

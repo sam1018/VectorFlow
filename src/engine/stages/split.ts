@@ -175,15 +175,21 @@ export function splitUnfitRegions(image: RasterImage, seg: Segmentation, fills: 
     // Settle the borders. A piece that grew first may have pushed a wedge into its
     // neighbour where their colours meet; now that every piece has a plane, each
     // border pixel goes to whichever adjacent plane predicts it better.
-    for (let pass = 0; pass < 64; pass++) {
-      let moved = 0
-      for (const p of pixels) {
+    // Only pixels on a border between pieces can move, and a move only puts its
+    // neighbours on a border, so each pass looks at a short list, not the region.
+    let border = pixels.filter((p) => neighbours(p).some((q) => piece[q] !== piece[p]))
+    const queued = new Set<number>()
+    for (let pass = 0; pass < 64 && border.length > 0; pass++) {
+      const next: number[] = []
+      queued.clear()
+      for (const p of border) {
         const own = piece[p]
         const x = p % w
         const y = (p - x) / w
+        const around = neighbours(p)
         let best = own
         let bestError = planes[own].error(x, y, data, p * 4) - 1 // must be clearly better to move
-        for (const q of neighbours(p)) {
+        for (const q of around) {
           if (piece[q] === own || piece[q] === best) continue
           const error = planes[piece[q]].error(x, y, data, p * 4)
           if (error < bestError) {
@@ -193,10 +199,15 @@ export function splitUnfitRegions(image: RasterImage, seg: Segmentation, fills: 
         }
         if (best !== own) {
           piece[p] = best
-          moved++
+          for (const q of around) {
+            if (!queued.has(q)) {
+              queued.add(q)
+              next.push(q)
+            }
+          }
         }
       }
-      if (moved === 0) break
+      border = next
     }
 
     // Settling can cut a piece in two. Take connected parts as the units from here on.

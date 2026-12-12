@@ -2,7 +2,7 @@
 
 This document turns the [design brief](design-brief.md) into concrete engineering decisions. The brief says what the product should do; this says how v1 will be built, what is deferred, and how we will know it works.
 
-Status: milestones 0 to 4 are implemented; section 13 records what was built, what changed from this plan, and what is still missing. The rest is proposed. Numeric targets are starting points to be tuned against the test corpus.
+Status: all six milestones (0 to 5) are implemented; section 13 records what was built, what changed from this plan, and what is still missing. The rest is proposed. Numeric targets are starting points to be tuned against the test corpus.
 
 ## 1. Decisions at a glance
 
@@ -293,7 +293,7 @@ Corpus tests run in Vitest under Node and in CI on every push. A metrics table i
 | M2 (done) | Gradients and alpha: S6, stacked output, seam guard | Gradient corpus meets count, type and angle targets |
 | M3 (done) | Studio: import, worker, controls, compare modes, X-Ray, statistics | Every control changes real output; the UI stays responsive during runs |
 | M4 (done) | Export, quality inspector, run snapshots | Exports pass the independent render check |
-| M5 | Auto mode, presets, large-image and performance hardening | Speed targets met; Auto picks the expected preset across the corpus |
+| M5 (done) | Auto mode, presets, large-image and performance hardening | Speed targets met; Auto picks the expected preset across the corpus |
 | Later | Centreline line art, AI advisor, layer editing, elliptical and focal radial gradients, WebAssembly | |
 
 ## 12. Risks
@@ -482,3 +482,58 @@ Built: export options, the quality report, and snapshots for comparing results.
 - Snapshots live in memory only and are cleared when another image is opened or the page is reloaded.
 - There is no difference view that highlights where vector and original disagree.
 - SVGO's remaining default steps are trusted to preserve the picture; the render check covers the corpus, not every possible document.
+
+### Milestone 5: Auto mode and hardening
+
+Built: Auto mode, a large speed-up at full image size, and limits that keep the interface usable on very complex traces.
+
+**Auto mode.** Auto is the default entry in the preset list. When an image is opened, the engine measures three things from a grid of sample points and chooses settings from them:
+
+- *Shading:* the share of the artwork where colour changes steadily with no edge. It is measured across a span that grows with the image, because a gradient across a large image changes very little from one pixel to the next. A span counts only if its middle sits halfway between its ends; beside an edge the ends differ too, but the middle sides with one of them. If one colour fills 30% or more of the image it is treated as background and left out, so a small shaded drawing on a blank page still counts as shaded.
+- *Main colours:* how many colours each cover a meaningful part of the image, and how much they cover together.
+- *Noise:* pixel-to-pixel roughness within the artwork, away from edges.
+
+The rules are deliberately few and readable. Shading of 8% or more selects Smooth gradient art. Twelve or fewer main colours covering 90% with under 2% shading selects Flat logo. Anything else gets Balanced. Noise reduction is turned on when roughness is 0.9 or more, and off otherwise. The panel states what was chosen and the measurements behind it, the sliders move to the chosen values, and moving any slider takes over from Auto for that image.
+
+**Auto on the corpus.** It chooses Flat logo for all nine flat cases and Smooth gradient art for all four gradient cases, at both render sizes, and never turns noise reduction on for rendered artwork. With the settings it chooses, every case still meets every target. Both facts are tests, and CI's strict corpus gate now covers Auto as well as the defaults.
+
+**Auto on real images.** Compression noise is detected on all four, and all four score higher than with the default settings:
+
+| Image | Auto chose | Default SSIM | Auto SSIM | VTracer SSIM |
+|---|---|---|---|---|
+| cartoon-boy-arms-crossed | Balanced, noise reduction on | 0.989 | 0.990 | 0.986 |
+| gradient-bird-logo | Smooth gradient art, noise reduction on | 0.969 | 0.970 | 0.956 |
+| interior-woman-plants | Balanced, noise reduction on | 0.942 | 0.945 | 0.927 |
+| logo-designing-banner | Smooth gradient art, noise reduction on | 0.959 | 0.965 | 0.958 |
+
+The gains are small, and the thresholds were set with only these four images and the corpus to go on.
+
+**Speed.** The first measurement at the 4-megapixel working limit found a serious problem: two of the real images, upscaled to that size, took 14 and 19 seconds. Nearly all of it was the border-settling step of region splitting, which rescanned every pixel of a region on each of up to 64 passes. It now visits only pixels on a border between pieces. Gradient fitting was also made cheaper (fewer samples, a coarse first pass, no radial search when a linear fit is already at the noise floor), and pixel lists are gathered only for regions being fitted.
+
+| Image | Size | Before | After |
+|---|---|---|---|
+| cartoon | 1.1 MP (as supplied) | 0.64 s | 0.51 s |
+| cartoon, upscaled | 4 MP | 2.9 s | 1.9 s |
+| interior, upscaled | 4 MP | 14.2 s | 4.0 s |
+| banner, upscaled | 4 MP | 18.9 s | 3.8 s |
+
+Output quality was unchanged by this. The plan's targets were stated for 1024×1024, where a trace takes about 0.3 s against a target of 3 s. At the 4-megapixel limit, detailed images still take around 4 s. Times are from Node on an Apple-silicon laptop; Auto adds the analysis and, usually, noise reduction, roughly doubling the time on the real images to about 1 s.
+
+**Hardening.**
+
+- The shapes list shows the front 400 shapes and says how many there are in all. A photo-like texture produces thousands, and listing them all stalled the page.
+- Pure noise and low-amplitude noise were tried at 1 megapixel: both complete in under half a second and come out as one or two flat shapes.
+- A photo-like synthetic texture at 4 megapixels completes in about 6 s with 8,000 shapes and 216,000 anchors. It works, but photographs are outside what this tool is for.
+- Parameters that are not finite, non-negative numbers are rejected with a message naming the parameter.
+
+**Deviations and limits.**
+
+- *Quality levels were not built.* Fast Preview existed in the plan to keep slider drags responsive. At the sizes where the 3 s target applies a trace takes a third of a second, so a lower-quality preview would add a second code path for no visible gain. At 4 megapixels a preview would still help.
+- *Auto chooses among three presets.* A branch that selected High-fidelity illustration for images with many colours made the one image it fired on worse (0.939 against 0.942, with two-thirds more anchors), so it was removed. Minimal icon is never chosen automatically either, since it trades accuracy away on purpose.
+- *No line-art strategy.* Thin lines are traced as filled outlines, as since the thin-feature work.
+- *The noise measure does not predict how much noise reduction helps.* It separates JPEGs from rendered artwork reliably in what was tried, but the image that gains most from noise reduction measures lowest of the four.
+- *No WebAssembly.* The plan was to decide from profiling; profiling pointed at an algorithmic problem, which was fixed in TypeScript.
+
+### Where v1 stands
+
+All six milestones are done. Deferred from the start and still not built: centreline line art, AI assistance, renaming and reordering shapes, semantic grouping. Planned and dropped or not reached, each noted under its milestone: undo and redo, quality levels, general stacking, a crossing check between fitted edges, selecting shapes by clicking the canvas, a difference view, and testing in browsers other than Chromium. The largest weakness in the evidence is the test set: thirteen synthetic cases and four real images, three of which cannot be published.

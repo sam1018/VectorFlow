@@ -2,7 +2,7 @@ import { existsSync, readdirSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 import { vectorize as vtracerVectorize } from '@neplex/vectorizer'
 import sharp from 'sharp'
-import { compareImages, serializeSvg, vectorize, type Params, type RasterImage } from '../../src/engine'
+import { compareImages, recommend, serializeSvg, vectorize, type Params, type RasterImage } from '../../src/engine'
 import { renderSvg } from './render'
 import { svgStats } from './svgStats'
 
@@ -20,8 +20,7 @@ const engine = (name: string, params: Partial<Params>): Contender => ({
 
 const CONTENDERS: Contender[] = [
   engine('VectorFlow', {}),
-  engine('VectorFlow, denoise 16', { denoise: 16 }),
-  engine('VectorFlow, denoise 16, no seam guard', { denoise: 16, seamGuard: 0 }),
+  { name: 'VectorFlow (Auto)', run: async (image) => serializeSvg(vectorize(image, recommend(image).params).doc) },
   { name: 'VTracer (default)', run: async (_image, png) => vtracerVectorize(png) },
 ]
 

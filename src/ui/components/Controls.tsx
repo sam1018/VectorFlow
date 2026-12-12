@@ -1,6 +1,6 @@
 import type { ReactNode } from 'react'
 import { PRESETS, type Params } from '../../engine'
-import { useStudio } from '../store'
+import { AUTO, baseline, useStudio } from '../store'
 
 /** The left panel: every engine parameter, grouped by what it acts on. */
 export function Controls() {
@@ -11,8 +11,19 @@ export function Controls() {
   const applyPreset = useStudio((s) => s.applyPreset)
   const set = useStudio((s) => s.set)
 
-  const preset = PRESETS.find((p) => p.id === presetId) ?? PRESETS[0]
-  const changed = (Object.keys(params) as (keyof Params)[]).some((key) => params[key] !== preset.params[key])
+  const autoChoice = useStudio((s) => s.autoChoice)
+  const hasImage = useStudio((s) => s.source !== null)
+  const base = baseline(presetId, autoChoice)
+  // With Auto there is nothing to compare against until it has chosen.
+  const changed =
+    (presetId !== AUTO || autoChoice !== null) && (Object.keys(params) as (keyof Params)[]).some((key) => params[key] !== base.params[key])
+  const chosen = PRESETS.find((p) => p.id === autoChoice?.presetId)
+  const summary =
+    presetId !== AUTO
+      ? [PRESETS.find((p) => p.id === presetId)?.summary ?? '']
+      : autoChoice && chosen
+        ? [`Chose ${chosen.name}.`, ...autoChoice.reasons]
+        : [hasImage ? 'Looking at the image…' : 'Settings are chosen from the image when you open one.']
   const gradients = params.gradientSensitivity > 0
   const limited = params.colors > 0
 
@@ -25,16 +36,21 @@ export function Controls() {
           aria-label="Preset"
           className="w-full rounded border border-line bg-raised px-2 py-1.5"
         >
+          <option value={AUTO}>Auto</option>
           {PRESETS.map((p) => (
             <option key={p.id} value={p.id}>
               {p.name}
             </option>
           ))}
         </select>
-        <p className="text-muted">{preset.summary}</p>
+        <div className="flex flex-col gap-1 text-muted" data-testid="preset-summary">
+          {summary.map((line) => (
+            <p key={line}>{line}</p>
+          ))}
+        </div>
         {changed && (
           <button onClick={() => applyPreset(presetId)} className="self-start text-accent hover:underline">
-            Reset to this preset
+            {presetId === AUTO ? 'Choose again from the image' : 'Reset to this preset'}
           </button>
         )}
       </Section>

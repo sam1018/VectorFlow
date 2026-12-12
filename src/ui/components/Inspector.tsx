@@ -3,6 +3,9 @@ import { documentStats, serializeSvg, type Gradient, type RGBA, type Shape } fro
 import { measureSimilarity } from '../quality'
 import { applyEdits, useStudio, type Snapshot } from '../store'
 
+/** A very complex trace has thousands of shapes; listing them all would stall the page. */
+const MAX_LISTED = 400
+
 /** The right panel: what was opened, what came out, and the shapes it is made of. */
 export function Inspector() {
   const source = useStudio((s) => s.source)
@@ -154,7 +157,7 @@ export function Inspector() {
           <h2 className="px-3 pb-2 pt-3 text-[12px] font-semibold">Shapes</h2>
           <ul className="scroll-thin min-h-32 flex-1 overflow-y-auto pb-2 max-md:max-h-80">
             {/* Front to back, as in a layers panel. */}
-            {[...doc.shapes].reverse().map((shape, index) => (
+            {[...doc.shapes].reverse().slice(0, MAX_LISTED).map((shape, index) => (
               <ShapeRow
                 key={shape.id}
                 shape={shape}
@@ -167,6 +170,11 @@ export function Inspector() {
               />
             ))}
           </ul>
+          {doc.shapes.length > MAX_LISTED && (
+            <p className="border-t border-line px-3 py-2 text-muted">
+              Showing the front {MAX_LISTED} of {doc.shapes.length.toLocaleString()} shapes. Raise Detail or Region merging for fewer.
+            </p>
+          )}
         </section>
       )}
     </aside>

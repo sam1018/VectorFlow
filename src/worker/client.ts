@@ -1,4 +1,4 @@
-import type { Params, RasterImage, StageId, VectorResult } from '../engine'
+import type { Params, RasterImage, Recommendation, StageId, VectorResult } from '../engine'
 import type { FromWorker, ToWorker } from './protocol'
 
 /** Thrown into a run's promise when it is cancelled or replaced by a newer run. */
@@ -15,23 +15,29 @@ export class Cancelled extends Error {
  * stop. Cancelling terminates the worker and the next run starts a fresh one. Jobs
  * take well under a second, so nothing worth keeping is lost.
  */
+export interface RunOutcome {
+  result: VectorResult
+  /** The settings Auto chose, when the run was asked to choose them. */
+  choice: Recommendation | null
+}
+
 export class Vectorizer {
   private worker: Worker | null = null
   private jobId = 0
-  private pending: { resolve: (r: VectorResult) => void; reject: (e: Error) => void; onStage: (s: StageId) => void } | null = null
+  private pending: { resolve: (r: RunOutcome) => void; reject: (e: Error) => void; onStage: (s: StageId) => void } | null = null
 
   get busy(): boolean {
     return this.pending !== null
   }
 
-  run(image: RasterImage, params: Params, onStage: (stage: StageId) => void): Promise<VectorResult> {
+  run(image: RasterImage, params: Params, auto: boolean, onStage: (stage: StageId) => void): Promise<RunOutcome> {
     this.cancel()
     const worker = this.start()
     const jobId = ++this.jobId
     return new Promise((resolve, reject) => {
       this.pending = { resolve, reject, onStage }
       // The pixels are copied, not transferred: the source image must survive every run.
-      const message: ToWorker = { type: 'run', jobId, width: image.width, height: image.height, data: image.data, params }
+      const message: ToWorker = { type: 'run', jobId, width: image.width, height: image.height, data: image.data, params, auto }
       worker.postMessage(message)
     })
   }
@@ -57,7 +63,7 @@ export class Vectorizer {
       }
       const { resolve, reject } = this.pending
       this.pending = null
-      if (message.type === 'result') resolve(message.result)
+      if (message.type === 'result') resolve({ result: message.result, choice: message.choice })
       else reject(new Error(message.message))
     }
     worker.onerror = (event) => {

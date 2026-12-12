@@ -79,9 +79,12 @@ async function expectNewOutput(action: () => Promise<unknown>): Promise<string> 
 const slider = (name: string) => page.getByRole('slider', { name: new RegExp(`^${name}`) })
 
 async function open(file: string): Promise<void> {
+  // Wait for a picture that differs from the one already there: the status line
+  // still says "Traced" for the previous image until the new trace begins.
+  const before = await shownSvg()
   await page.setInputFiles('input[type=file]', file)
+  await expect.poll(async () => (await shownSvg()) || before, { timeout: 60_000, interval: 100 }).not.toBe(before)
   await page.getByRole('status').getByText(/Traced in/).waitFor({ timeout: 60_000 })
-  await expect.poll(shownSvg, { timeout: 10_000 }).toContain('<svg')
 }
 
 describe('studio', () => {
@@ -107,6 +110,15 @@ describe('studio', () => {
     expect(await stat('Anchor points')).toBeGreaterThan(500)
     expect(await stat('Shapes')).toBeGreaterThan(50)
     expect(await page.getByText('1200 × 896 px').isVisible()).toBe(true)
+  }, TIMEOUT)
+
+  it('chooses settings from the image by default and says what it chose', async () => {
+    expect(await page.getByLabel('Preset').inputValue()).toBe('auto')
+    const summary = await page.getByTestId('preset-summary').innerText()
+    expect(summary).toContain('Chose Balanced.')
+    // This image is a JPEG, so its compression noise is found and noise reduction turned on.
+    expect(summary).toContain('noise reduction is on')
+    expect(await slider('Noise reduction').inputValue()).toBe('8')
   }, TIMEOUT)
 
   it('shows in X-Ray exactly the anchors the document has', async () => {
@@ -281,6 +293,52 @@ describe('studio', () => {
 
     await rows.nth(1).getByRole('button', { name: /^Remove/ }).click()
     expect(await rows.count()).toBe(1)
+  }, TIMEOUT)
+
+  it('chooses differently for a different kind of image, and again on request', async () => {
+    const gradient = join(scratch, 'radial.png')
+    await sharp('tests/corpus/ground-truth/radial.svg').resize(512).png().toFile(gradient)
+    await page.getByLabel('Preset').selectOption('auto')
+    await open(gradient)
+    await expect.poll(() => page.getByTestId('preset-summary').innerText(), { timeout: 20_000 }).toContain('Chose Smooth gradient art.')
+    expect(await page.getByTestId('preset-summary').innerText()).toMatch(/\d+% of the artwork is smooth shading/)
+    expect(await stat('Gradients')).toBe(1)
+    // Clean rendered artwork: no noise reduction.
+    expect(await slider('Noise reduction').inputValue()).toBe('0')
+
+    // Moving a control takes over from Auto; asking again restores its choice.
+    const chosen = await shownSvg()
+    await expectNewOutput(() => page.getByLabel('Detect gradients').uncheck())
+    expect(await stat('Gradients')).toBe(0)
+    await expectNewOutput(() => page.getByRole('button', { name: 'Choose again from the image' }).click())
+    expect(await shownSvg()).toBe(chosen)
+  }, TIMEOUT)
+
+  it('lists only the front shapes of a very complex trace, and stays usable', async () => {
+    // A busy, photo-like texture: thousands of shapes.
+    const size = 640
+    const pixels = Buffer.alloc(size * size * 3)
+    for (let y = 0; y < size; y++) {
+      for (let x = 0; x < size; x++) {
+        const v = 128 + 60 * Math.sin(x / 37) * Math.cos(y / 53) + 30 * Math.sin((x + y) / 7) + 12 * Math.sin(x * 1.7) * Math.sin(y * 2.3)
+        pixels.set([v, v * 0.8 + 20 * Math.sin(y / 19), 255 - v], (y * size + x) * 3)
+      }
+    }
+    const texture = join(scratch, 'texture.png')
+    await sharp(pixels, { raw: { width: size, height: size, channels: 3 } }).png().toFile(texture)
+    // Fixed settings, so the count does not depend on what Auto would choose for a texture.
+    await page.getByLabel('Preset').selectOption('high-fidelity')
+    await page.getByRole('status').getByText(/Traced in/).waitFor({ timeout: 30_000 })
+    await open(texture)
+    const shapes = await stat('Shapes')
+    expect(shapes).toBeGreaterThan(400)
+    await page.getByText(new RegExp(`Showing the front 400 of ${shapes.toLocaleString()} shapes`)).waitFor()
+    expect(await page.getByRole('checkbox', { name: /^Show / }).count()).toBe(400)
+    // Still interactive with X-Ray on over all of it.
+    await page.getByRole('button', { name: 'X-Ray' }).click()
+    await page.getByRole('button', { name: 'Zoom in' }).click()
+    expect(await page.locator('main svg path').count()).toBeGreaterThan(0)
+    await page.getByRole('button', { name: 'X-Ray' }).click()
   }, TIMEOUT)
 
   it('stays responsive while tracing, and can cancel', async () => {

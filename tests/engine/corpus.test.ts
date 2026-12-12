@@ -1,11 +1,11 @@
 import { describe, expect, it } from 'vitest'
-import { compareImages } from '../../src/engine'
+import { analyzeImage, compareImages, recommend } from '../../src/engine'
 import { CORPUS, ENFORCED_SETS, RENDER_SIZES, TARGET_SIZE } from '../corpus/manifest'
 import { angleDistance, evaluate } from '../harness/evaluate'
 import { groundTruthSvg, renderSvg } from '../harness/render'
 import { svgStats } from '../harness/svgStats'
 import type { Tracer } from '../harness/tracers'
-import { meanColorFloor, vectorflow } from '../harness/tracers'
+import { meanColorFloor, vectorflow, vectorflowAuto } from '../harness/tracers'
 
 /** Returns the ground-truth SVG itself: the best possible answer. */
 const oracle: Tracer = {
@@ -75,6 +75,47 @@ describe('VectorFlow engine', () => {
   it.each(enforced)('reproduces the exact anchor count of $id at full size', async (c) => {
     const result = await evaluate(vectorflow, c, TARGET_SIZE)
     expect(result.stats.anchors).toBe(c.expected.anchors)
+  })
+})
+
+describe('Auto mode', () => {
+  const runs = CORPUS.flatMap((c) => RENDER_SIZES.map((size) => ({ id: c.id, size, corpusCase: c })))
+
+  it.each(runs)('chooses the expected preset for $id at $size px', ({ corpusCase, size }) => {
+    const image = renderSvg(groundTruthSvg(corpusCase.id), size).image
+    const choice = recommend(image)
+    expect(choice.presetId).toBe(corpusCase.auto)
+    // Rendered artwork has no compression noise, so noise reduction stays off.
+    expect(choice.params.denoise).toBe(0)
+    expect(choice.reasons.length).toBeGreaterThan(0)
+  })
+
+  it.each(runs)('still meets every target on $id at $size px with the settings it chose', async ({ corpusCase, size }) => {
+    const result = await evaluate(vectorflowAuto, corpusCase, size)
+    expect(result.checks.filter((check) => !check.pass)).toEqual([])
+  })
+
+  it('measures flat artwork as unshaded and gradient artwork as shaded, at any size', () => {
+    for (const size of RENDER_SIZES) {
+      for (const c of CORPUS) {
+        const { shading } = analyzeImage(renderSvg(groundTruthSvg(c.id), size).image)
+        if (c.set === 'flat') expect(shading).toBeLessThan(0.01)
+        else expect(shading).toBeGreaterThan(0.3)
+      }
+    }
+  }, 60_000)
+
+  it('turns noise reduction on for a noisy image and says so', () => {
+    const clean = renderSvg(groundTruthSvg('flat-logo'), 256).image
+    let seed = 9
+    const data = Uint8ClampedArray.from(clean.data, (v, i) => {
+      if (i % 4 === 3) return v
+      seed = (seed * 1664525 + 1013904223) >>> 0
+      return v + ((seed >>> 24) % 13) - 6
+    })
+    const choice = recommend({ ...clean, data })
+    expect(choice.params.denoise).toBeGreaterThan(0)
+    expect(choice.reasons.join(' ')).toMatch(/noise/i)
   })
 })
 

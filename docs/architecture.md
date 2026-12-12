@@ -1,0 +1,271 @@
+# VectorFlow Studio: Architecture
+
+This document turns the [design brief](design-brief.md) into concrete engineering decisions. The brief says what the product should do; this says how v1 will be built, what is deferred, and how we will know it works.
+
+Status: proposed, nothing implemented yet. Numeric targets are starting points to be tuned against the test corpus.
+
+## 1. Decisions at a glance
+
+| Topic | Decision |
+|---|---|
+| v1 scope | Flat and gradient-aware reconstruction with an Auto mode. Line-art centrelines, AI mode and layer editing are deferred (section 11). |
+| Engine | Pure TypeScript on typed arrays, no DOM access, runs unchanged in a Web Worker and in Node. No WebAssembly in v1. |
+| Engine output | A typed `VectorDocument`, not an SVG string. The serializer, X-Ray view, statistics and inspector all read the same document. |
+| Segmentation | Piecewise-smooth: regions are grown by local colour continuity, so a gradient is one region from the start. |
+| Topology | Planar map. Every boundary between two regions is traced and curve-fitted exactly once and shared by both. |
+| Curve fitting | In-house corner detection plus Schneider cubic fitting. Potrace is not used (bilevel only, GPL). |
+| Gradients | Linear (multi-stop) and concentric radial, fitted in sRGB because that is the space SVG interpolates in. |
+| Colour distances | Oklab for all perceptual comparisons. |
+| Testing | Ground-truth corpus: hand-written SVGs rasterized to PNG, vectorized, then compared. Built first, before the engine. |
+| Cancellation | Cooperative yielding inside the worker, with terminate-and-respawn as the fallback. |
+
+## 2. Repository layout
+
+```
+src/
+  engine/        pure pipeline: no DOM, no React, no worker APIs
+    stages/      one file per pipeline stage
+    model/       VectorDocument types, params, presets
+    svg/         serializer
+    metrics/     similarity and geometric error
+  worker/        message protocol, job runner, stage cache
+  ui/            React app: panels, canvas, store
+tests/
+  corpus/        ground-truth SVGs and real-world rasters
+  engine/        stage unit tests and corpus acceptance tests
+docs/
+```
+
+`src/engine` gets its own `tsconfig` with `lib: ["ES2022"]` and no DOM types, so an accidental DOM dependency fails to compile. This is what keeps the engine independently testable.
+
+Tooling: Vite, React, TypeScript, Tailwind CSS, Zustand for state, Vitest for tests, `@resvg/resvg-js` (dev only) to rasterize SVGs in Node, SVGO for minified export.
+
+## 3. Engine contract
+
+```ts
+interface RasterImage { width: number; height: number; data: Uint8ClampedArray } // RGBA, not premultiplied
+
+function vectorize(
+  image: RasterImage,
+  params: Params,
+  ctl: { signal: AbortSignal; onProgress(stage: StageId, fraction: number): void }
+): Promise<VectorResult>
+
+interface VectorResult {
+  doc: VectorDocument
+  stats: Stats            // anchors, paths, gradients, flat colours, byte size
+  fit: FitReport          // per-shape geometric error, shapes flagged as approximated
+  timings: Record<StageId, number>
+}
+```
+
+`VectorDocument`:
+
+```ts
+interface VectorDocument {
+  width: number; height: number
+  gradients: Gradient[]          // linear | radial, absolute coordinates, sRGB stops with opacity
+  shapes: Shape[]                // in paint order, back to front
+}
+interface Shape {
+  id: string                     // stable within one run
+  fill: { kind: 'flat'; color: RGBA } | { kind: 'gradient'; ref: number }
+  subpaths: Segment[][]          // first is the outer loop, the rest are holes (even-odd)
+  role: 'artwork' | 'background'
+  visible: boolean
+  approximated: boolean          // true when no clean model fit and a fallback was used
+  fitError: { max: number; rms: number }   // px
+}
+type Segment = { t: 'L'; x: number; y: number } | { t: 'C'; x1: number; y1: number; x2: number; y2: number; x: number; y: number }
+```
+
+Because the document holds only numbers and enums, there is no injection surface in generated SVG. The UI renders it as React SVG elements, never through `innerHTML`.
+
+## 4. Pipeline
+
+Each stage is a pure function from the previous stage's output and a subset of `Params`. Long loops check the abort signal and yield roughly every 16 ms.
+
+### S0. Decode and normalize (main thread)
+
+- Decode with `createImageBitmap`, read pixels through an `OffscreenCanvas`.
+- Working resolution is capped at 4 megapixels. Larger images are downscaled for processing and the UI says so. Files over 50 MB or 64 megapixels are rejected with a clear message.
+- The original file and decoded bitmap are kept untouched for the whole session.
+
+### S1. Preprocess
+
+- Convert to Oklab once and keep both sRGB and Oklab buffers.
+- Optional edge-preserving denoise (bilateral filter), strength set by the Denoise control. Off by default for clean artwork; Auto turns it on when it detects JPEG-style noise.
+- Alpha is carried as a fourth channel throughout. White is never treated as transparent.
+
+### S2. Analysis (Auto mode)
+
+Rule-based and inspectable, not a black box. It measures: distinct colours after coarse quantization, the share of pixels in smooth but non-constant areas, edge density, noise level, and whether alpha is present. From these it picks a preset and reports why (for example "62% of pixels lie in smooth colour ramps, so Smooth Gradient Art").
+
+### S3. Segmentation
+
+The goal is regions that are each either flat or one smooth colour ramp.
+
+1. **Smooth components.** Union-find over 4-connected neighbours: two pixels join when their Oklab difference is under a small local threshold. A flat area and a gradient both come out as a single component, because a gradient changes slowly between neighbours while a real edge jumps. This is what removes the circular dependency in the brief, where colour clustering would band a gradient before gradient detection sees it.
+2. **Region adjacency graph.** Each region carries moment sums (position, colour and their products), so the least-squares fit of a colour model to any union of regions is computed in constant time.
+3. **Merging.** A priority queue merges adjacent regions while the merged region still fits a single model within the threshold set by Region Merging. This reunites flat areas split by noise and gradients that arrived pre-banded.
+4. **Anti-aliasing cleanup.** Boundary pixels are blends of their two neighbours and show up as thin sliver regions. They are dissolved into the neighbour they are closer to, and the blend ratio is kept as a coverage estimate for sub-pixel boundary placement in S5.
+5. **Small regions.** Anything under the Detail threshold is merged into its most similar neighbour.
+6. **Palette limit.** The mean colours of flat regions are clustered in Oklab, weighted by area, down to the Colours limit. Gradient regions are exempt, so the limit cannot destroy gradients.
+
+Output: a label map (`Int32Array`) and a region table. Fully transparent pixels form real regions that later emit no path.
+
+### S4. Planar map
+
+- Boundaries are traced along the cracks between pixels. Junctions are pixel corners where three or more regions meet.
+- An **edge** is the chain of crack segments between two junctions, or a closed loop with none. Each edge knows its left and right region.
+- A **face** is a region's outer loop plus hole loops, each a sequence of edges used forwards or reversed.
+
+Since both neighbours reference the same edge, they get identical geometry after fitting. Gaps and overlaps between adjacent shapes cannot occur by construction.
+
+### S5. Curve fitting
+
+Per edge, once:
+
+1. **Sample points.** Use the midpoints of crack segments instead of pixel corners. A 45° staircase becomes exactly collinear and other slopes lose most of their jaggedness. In Balanced and Maximum quality, points are then shifted by the coverage estimates from S3 for sub-pixel accuracy.
+2. **Corners.** A point is a corner when the turning angle over a short window exceeds Corner Threshold. Junctions are always corners.
+3. **Fit between corners.** Try a straight line first. Otherwise fit cubics with Schneider's algorithm, splitting at the point of maximum error until every piece is within Tolerance. Joins that are not corners share a tangent (G1).
+4. **Topology check.** Fitted edges that share a face are tested for intersection. Offenders are refitted at half the tolerance, up to three times, then fall back to their polyline. Aggressive simplification can therefore never break holes or make shapes cross.
+
+The maximum and RMS deviation of each fit are recorded; they are the geometric error shown in the quality report.
+
+### S6. Fill fitting
+
+Per region, choose the simplest model whose residual is within the Gradient Sensitivity threshold:
+
+1. **Flat.** Mean colour.
+2. **Linear.** The gradient axis is the dominant eigenvector of the region's colour structure tensor (the sum of local colour-gradient outer products). A second eigenvalue near zero confirms that colour varies along one axis only. Pixels are projected onto the axis into a 1-D colour profile, which is simplified to at most Gradient Complexity stops.
+3. **Radial.** Each pixel's local colour gradient points along a line through the centre, so the centre is the least-squares intersection of those lines, a 2×2 linear solve. The colour profile over radius gives the stops. Maximum quality refines the centre numerically.
+4. **No fit.** Split the region in two by colour and position and retry, to a depth of three. If it still fails, emit flat bands and set `approximated`, which the quality report surfaces. Nothing is substituted silently.
+
+Fitting is done in gamma-encoded sRGB, since SVG interpolates stops there. Gradients use `gradientUnits="userSpaceOnUse"` with absolute coordinates, and identical definitions are shared. Alpha is fitted as a fourth channel and written as `stop-opacity` or `fill-opacity`.
+
+Not representable in SVG and out of scope: mesh-like gradients whose direction changes within one shape. They go through step 4.
+
+### S7. Assembly and paint order
+
+- One shape per region, holes as even-odd subpaths. Transparent regions emit nothing, so the counter of a letter O stays a real hole.
+- **Stacked output (default).** When a hole is completely covered by opaque shapes, the parent drops that hole and is painted underneath. This removes the hairline seams renderers draw between abutting anti-aliased shapes. Holes under semi-transparent shapes are kept, because the parent would show through.
+- **Seam guard.** Side-by-side neighbours cannot underlap, so they get a 0.4 px stroke in their own fill. On by default; a Cutout export option turns off both stacking and strokes for users who want pure abutting geometry. The default will be revisited once the corpus metrics show how visible the seams are.
+- **Background.** The region or regions covering most of the image border are marked `role: 'background'`. Background Removal and Ignore White only toggle `visible` on shapes, so they are instant and reversible without rerunning the pipeline.
+
+### S8. Serialization
+
+- In-house serializer from `VectorDocument`: clean `viewBox`, correct dimensions, gradients in `<defs>`, shapes in paint order with stable ids, configurable precision (default two decimals).
+- Formatted export comes straight from the serializer.
+- Minified export runs SVGO with a pinned configuration that keeps ids, groups and the `viewBox` and does not merge paths. The exact plugin names are to be checked against the installed SVGO version.
+- No raster data is ever embedded.
+
+## 5. Controls
+
+The brief lists several controls that would drive the same underlying quantity. v1 exposes seven sliders and three toggles, each mapped to one parameter.
+
+| v1 control | Parameter | Stage | Replaces in the brief |
+|---|---|---|---|
+| Detail | minimum region area | S3 | Minimum Shape Size, Minimum Region Area, Speckle Filter |
+| Tolerance | maximum curve deviation, px | S5 | Node Reduction, Curve Accuracy, Path Smoothness |
+| Corner Threshold | turning angle, degrees | S5 | Corner Threshold |
+| Colours | flat palette size, 2 to 32 | S3 | Colour Palette Limit |
+| Region Merging | merge residual threshold | S3 | Region Merging, Edge Preservation |
+| Gradient Sensitivity | residual allowed for a gradient model; zero disables gradients | S6 | Gradient Sensitivity |
+| Gradient Complexity | maximum stops, 2 to 8 | S6 | Gradient Complexity |
+| Denoise (toggle + strength) | bilateral filter | S1 | Noise Filter |
+| Remove Background (toggle) | hide background shapes | S7 | Background Removal, Ignore White |
+| Preserve Transparency (toggle) | keep alpha channel | S1 to S7 | Preserve Transparency, Preserve Alpha Gradients |
+
+Presets are parameter bundles: Flat Logo, Minimal Icon, Smooth Gradient Art, High-Fidelity Illustration. Any control can be changed afterwards. Line art in v1 is traced as filled outlines through the flat path; a centreline preset is deferred.
+
+Quality levels: Fast Preview (half resolution, no sub-pixel step), Balanced (default), Maximum (sub-pixel boundaries, numerical refinement of radial fits, tighter internal thresholds).
+
+## 6. Worker and job model
+
+One dedicated module worker owns the engine.
+
+| Direction | Message |
+|---|---|
+| to worker | `load {imageId, pixels}` (transferred), `run {jobId, params, quality}`, `cancel {jobId}` |
+| from worker | `progress {jobId, stage, fraction}`, `result {jobId, result}`, `error {jobId, code, message}` |
+
+- **Stage cache.** Each stage's output is cached under a hash of the parameters it depends on. Changing Tolerance reruns S5 onward only; toggling background visibility reruns nothing.
+- **Cancellation.** The engine yields regularly, so a `cancel` message is seen within a frame or so and aborts cleanly, keeping the cache. If the worker has not acknowledged within 500 ms it is terminated and respawned, and the image is sent again.
+- **Superseding.** A new `run` cancels the one in flight. Slider drags are debounced and use Fast Preview until release.
+- **Errors.** Typed codes (`decode-failed`, `too-large`, `out-of-memory`, `internal`) with user-facing messages. A failed run never discards the previous result.
+
+## 7. Quality measurement
+
+Reported in the app and asserted in tests.
+
+- **Visual similarity.** The exported SVG string is rendered through an `<img>` onto a canvas on the main thread, so the real output is measured, not a second renderer's interpretation. Metrics: SSIM on luminance, mean Oklab ΔE, and the share of pixels whose ΔE exceeds a just-noticeable threshold.
+- **Geometric error.** Maximum and RMS distance in pixels from boundary samples to fitted curves, from S5.
+- **Complexity.** Anchors, paths, gradients, flat colours, byte size.
+
+The UI labels similarity as measured at source resolution in the current browser, not as an absolute. The last several runs are kept as snapshots with their settings and metrics for the fidelity versus complexity comparison.
+
+## 8. Test corpus and acceptance criteria
+
+Built in milestone 0, before any engine stage.
+
+**Ground-truth set.** Hand-written SVGs rendered to PNG with resvg at 256 px and 1024 px: rectangle, circle, rounded icon, flat multi-colour logo, letter O on transparency, nested shapes, anti-aliased diagonals, two-stop linear gradient, multi-stop linear gradient, radial gradient, gradient shape over flat background, semi-transparent overlay.
+
+**Real-world set.** A handful of JPEG and PNG artworks with compression noise. No ground truth; similarity and complexity are tracked for regressions only.
+
+**Starting targets for the ground-truth set at 1024 px, Balanced:**
+
+| Property | Target |
+|---|---|
+| Visual similarity | SSIM at least 0.97, and at most 2% of pixels over the ΔE threshold |
+| Anchor count | at most 1.5× ground truth; rectangle exactly 4; circle at most 8 |
+| Shape count | equal to ground truth, so no banding and no slivers |
+| Gradients | same count and type as ground truth; linear angle within 2° |
+| Topology | holes preserved; no self-intersections |
+| Independent render | exported SVG rasterized by resvg in Node matches the browser-measured similarity within a small margin |
+| Speed | 1024×1024 in under 3 s Balanced and under 0.5 s Fast Preview on a mid-range laptop |
+
+Corpus tests run in Vitest under Node and in CI on every push. A metrics table is written per run so regressions are visible in review.
+
+## 9. User interface
+
+- **State.** One Zustand store: source image, params, job state, current document, snapshots, selection, and view state (zoom, pan, compare mode, X-Ray toggles).
+- **Viewport.** The raster (canvas) and the vector (inline SVG rendered from the document) sit in one transformed container, so zoom and pan are identical by construction. Compare modes: side by side, draggable slider (clip path), onion skin (opacity).
+- **X-Ray.** An overlay drawn from the same `VectorDocument` segments: outlines, anchors, control handles, each toggleable, with non-scaling strokes. Above roughly five thousand anchors the overlay switches to canvas drawing.
+- **Layout.** As in the brief: top toolbar, controls on the left, canvas in the centre, and shapes, palette, gradient inspector, statistics and quality report on the right. Dark theme, desktop first.
+- **Inspector in v1.** Select and highlight a shape, view its fill or gradient, change a fill colour, hide or show it. These edits live in an overlay on the document and are reset, with a warning, when the pipeline reruns upstream of S7.
+- **Undo and redo.** Parameter changes and inspector edits, as snapshots.
+
+## 10. Deviations from the brief
+
+| Brief | v1 | Reason |
+|---|---|---|
+| Five strategies | Flat, Gradient-aware, Auto; High-Fidelity is a preset | The pipeline is one adaptive path; separate strategies would duplicate it |
+| Line-art strategy | Filled outlines only | Centreline tracing is a separate algorithm (skeletonization and stroke fitting) |
+| AI reconstruction producing geometry | Deferred; planned as an advisor for strategy choice and shape naming | Model-generated paths are approximate and cannot meet the fidelity targets |
+| Overlapping controls | Seven sliders, three toggles | One control per parameter, so each has a visible, distinct effect |
+| Rename, reorder, merge colours, lock colours | Deferred | Needs stable shape identity across reruns, which v1 does not have |
+| Meaningful `<g>` groups | Single artwork group in paint order | Semantic grouping needs the advisor or heuristics not yet designed |
+| OpenCV.js, Potrace, Paper.js | Not used | Size, licence, or DOM dependence; the needed algorithms are small enough to own |
+| WebAssembly | Not in v1 | Decide from profiling, not in advance |
+| Testing in the last phase | First milestone | The engine is the product and needs a measurable target from day one |
+
+## 11. Milestones
+
+| | Deliverable | Done when |
+|---|---|---|
+| M0 | Scaffold, corpus, metrics harness, CI | Corpus renders, metrics run, and a trivial tracer fails the targets visibly |
+| M1 | Flat pipeline: S1, S3 without gradients, S4, S5, S7, S8 | Flat corpus meets similarity, anchor and topology targets |
+| M2 | Gradients and alpha: S6, stacked output, seam guard | Gradient corpus meets count, type and angle targets |
+| M3 | Studio: import, worker, controls, compare modes, X-Ray, statistics | Every control changes real output; the UI stays responsive during runs |
+| M4 | Export, quality inspector, run snapshots | Exports pass the independent render check |
+| M5 | Auto mode, presets, large-image and performance hardening | Speed targets met; Auto picks the expected preset across the corpus |
+| Later | Centreline line art, AI advisor, layer editing, elliptical and focal radial gradients, WebAssembly | |
+
+## 12. Risks
+
+- **Soft edges.** Blurry boundaries can let smooth-component growth leak between regions. Mitigation: an edge-strength barrier in S3 step 1, tested with deliberately blurred corpus images.
+- **Noisy sources.** JPEG noise produces very many initial regions and slows merging. Mitigation: denoise in S1 and a coarse pre-quantization cap on region count.
+- **Seams.** The stacked and seam-guard defaults are judgement calls until measured.
+- **Radial fits.** Off-centre and elliptical gradients will land in the fallback path in v1 and be flagged as approximated.
+- **JavaScript performance.** If segmentation misses the speed targets, S3 is the first candidate for WebAssembly.

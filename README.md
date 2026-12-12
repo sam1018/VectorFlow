@@ -40,4 +40,5 @@ Conventional tracing tools tend to produce too many anchor points, jagged curves
 
 ## Documentation
 
-- [Design brief](docs/design-brief.md): the full product and engineering requirements.
+- [Architecture](docs/architecture.md): the engineering decisions, pipeline design, v1 scope, and acceptance criteria.
+- [Design brief](docs/design-brief.md): the original product requirements and full long-term vision.

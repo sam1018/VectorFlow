@@ -24,6 +24,8 @@ const REACH = 2
  *
  * Cracks that run across the local direction of the edge (the risers of a staircase)
  * are skipped: the estimate assumes the edge crosses the pixel column once.
+ *
+ * A region only a pixel or two thick is handled as a whole: see `thinEdge`.
  */
 export function sampleEdge(edge: Edge, seg: Segmentation, image: RasterImage): EdgeSamples {
   const { width: w, height: h, labels, regions } = seg
@@ -36,28 +38,103 @@ export function sampleEdge(edge: Edge, seg: Segmentation, image: RasterImage): E
   const vx = (i: number): number => vertex(i) % vw
   const vy = (i: number): number => Math.floor(vertex(i) / vw)
 
-  /** Coverage (0 to 1) of region `to` in pixel (px, py), given the crack separates `from` and `to`. */
-  const coverage = (px: number, py: number, from: number, to: number, ideal: number): number => {
-    if (px < 0 || py < 0 || px >= w || py >= h) return ideal
-    const p = py * w + px
-    const label = labels[p]
-    if (label !== from && label !== to) return ideal
+  /**
+   * Reads pixel p as a blend of the colours of regions `from` and `to`. Returns the
+   * share of `to` (0 to 1) and how far the pixel is from being such a blend at all.
+   */
+  const mix = (p: number, from: number, to: number): { share: number; residual: number } => {
     const a = regions[from].mean
     const b = regions[to].mean
     const i = p * 4
     const alpha = data[i + 3] / 255
-    const c0 = (data[i] / 255) * alpha
-    const c1 = (data[i + 1] / 255) * alpha
-    const c2 = (data[i + 2] / 255) * alpha
-    const d0 = b[0] - a[0]
-    const d1 = b[1] - a[1]
-    const d2 = b[2] - a[2]
-    const d3 = b[3] - a[3]
-    const len2 = d0 * d0 + d1 * d1 + d2 * d2 + d3 * d3
-    if (len2 < 1e-6) return ideal
-    const t = ((c0 - a[0]) * d0 + (c1 - a[1]) * d1 + (c2 - a[2]) * d2 + (alpha - a[3]) * d3) / len2
-    return t < 0 ? 0 : t > 1 ? 1 : t
+    const c = [(data[i] / 255) * alpha, (data[i + 1] / 255) * alpha, (data[i + 2] / 255) * alpha, alpha]
+    let dot = 0
+    let len2 = 0
+    for (let k = 0; k < 4; k++) {
+      dot += (c[k] - a[k]) * (b[k] - a[k])
+      len2 += (b[k] - a[k]) ** 2
+    }
+    if (len2 < 1e-6) return { share: 0.5, residual: Infinity }
+    const share = Math.min(1, Math.max(0, dot / len2))
+    let residual = 0
+    for (let k = 0; k < 4; k++) residual += (c[k] - (a[k] + share * (b[k] - a[k]))) ** 2
+    return { share, residual }
   }
+
+  /**
+   * Offset of the true edge from a crack, along the crack's normal, given `at(k)`:
+   * the k-th pixel past the crack for k >= 1, or the |k|-th pixel before it for
+   * k <= -1 (or -1 when outside the image). `one` and `two` are the regions before
+   * and after the crack.
+   */
+  const edgeOffset = (at: (k: number) => number, one: number, two: number): number => {
+    if (one < 0 || two < 0) return 0
+    const runLength = (direction: number, label: number): number => {
+      let m = 0
+      while (m <= REACH) {
+        const p = at(direction * (m + 1))
+        if (p < 0 || labels[p] !== label) break
+        m++
+      }
+      return m
+    }
+    const before = runLength(-1, one)
+    const after = runLength(1, two)
+
+    // Thin on exactly one side: both edges of the thin region fall inside the pixels
+    // read here, so the single-edge estimate below would mix them up. Instead take
+    // the thin region's whole cross-section: the coverage it has in each pixel sums
+    // to its width, and their centroid is its centre.
+    if (after <= REACH && before > REACH) return thinEdge(at, one, two, after)
+    if (before <= REACH && after > REACH) return -thinEdge((k) => at(-k), two, one, before)
+
+    let covered = 0
+    for (let k = 1; k <= REACH; k++) {
+      const p1 = at(-k)
+      const p2 = at(k)
+      covered += p1 < 0 || (labels[p1] !== one && labels[p1] !== two) ? 0 : mix(p1, one, two).share
+      covered += p2 < 0 || (labels[p2] !== one && labels[p2] !== two) ? 1 : mix(p2, one, two).share
+    }
+    return clampUnit(REACH - covered)
+  }
+
+  /**
+   * Near edge of a thin region `thin` that starts at the crack and is `run` pixels
+   * deep, approached from region `near`. Returns its offset from the crack.
+   */
+  const thinEdge = (at: (k: number) => number, near: number, thin: number, run: number): number => {
+    const farPixel = at(run + 1)
+    const far = farPixel < 0 ? -1 : labels[farPixel]
+    let width = 0
+    let moment = 0
+    const add = (k: number, share: number) => {
+      width += share
+      moment += share * (k > 0 ? k - 0.5 : k + 0.5)
+    }
+    for (let k = 1; k <= REACH; k++) {
+      const p = at(-k)
+      if (p < 0 || labels[p] !== near) break
+      add(-k, mix(p, near, thin).share)
+    }
+    for (let k = 1; k <= run; k++) {
+      const p = at(k)
+      const fromNear = mix(p, near, thin)
+      // A pixel inside the thin region is diluted by whichever neighbour it borders.
+      const fromFar = far >= 0 && far !== near ? mix(p, far, thin) : fromNear
+      add(k, fromFar.residual < fromNear.residual ? fromFar.share : fromNear.share)
+    }
+    if (far >= 0) {
+      for (let k = run + 1; k <= run + REACH; k++) {
+        const p = at(k)
+        if (p < 0 || labels[p] !== far) break
+        add(k, mix(p, far, thin).share)
+      }
+    }
+    if (width < 0.05) return 0
+    return Math.max(-1.5, Math.min(1.5, moment / width - width / 2))
+  }
+
+  const inside = (x: number, y: number): number => (x < 0 || y < 0 || x >= w || y >= h ? -1 : y * w + x)
 
   const xs: number[] = []
   const ys: number[] = []
@@ -101,25 +178,13 @@ export function sampleEdge(edge: Edge, seg: Segmentation, image: RasterImage): E
       const above = py(labels, w, h, px, ay - 1)
       const below = py(labels, w, h, px, ay)
       if (nearEnd && foreignNearby(px, ay, true, above, below)) continue
-      if (above >= 0 && below >= 0) {
-        let covered = 0
-        for (let k = 1; k <= REACH; k++) {
-          covered += coverage(px, ay - k, above, below, 0) + coverage(px, ay - 1 + k, above, below, 1)
-        }
-        my += clampUnit(REACH - covered)
-      }
+      my += edgeOffset((k) => inside(px, ay + (k > 0 ? k - 1 : k)), above, below)
     } else {
       const pyRow = Math.min(ay, by)
       const left = py(labels, w, h, ax - 1, pyRow)
       const right = py(labels, w, h, ax, pyRow)
       if (nearEnd && foreignNearby(ax, pyRow, false, left, right)) continue
-      if (left >= 0 && right >= 0) {
-        let covered = 0
-        for (let k = 1; k <= REACH; k++) {
-          covered += coverage(ax - k, pyRow, left, right, 0) + coverage(ax - 1 + k, pyRow, left, right, 1)
-        }
-        mx += clampUnit(REACH - covered)
-      }
+      mx += edgeOffset((k) => inside(ax + (k > 0 ? k - 1 : k), pyRow), left, right)
     }
     xs.push(mx)
     ys.push(my)

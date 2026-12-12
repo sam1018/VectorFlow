@@ -71,6 +71,51 @@ describe('segment', () => {
     expect(segment(image, { ...DEFAULT_PARAMS, regionMerging: 4 }).regions).toHaveLength(1)
   })
 
+  it('keeps a one-pixel line that has no solid block of its own', () => {
+    // A dark vertical hairline, anti-aliased across two columns, on white.
+    const image = paint(40, 40, (x, y) => (y < 6 || y >= 34 ? WHITE : x === 20 ? [40, 40, 40, 255] : x === 21 ? [200, 200, 200, 255] : WHITE))
+    const seg = segment(image, DEFAULT_PARAMS)
+    expect(seg.regions).toHaveLength(2)
+    const line = seg.regions.find((r) => r.area < 100)!
+    // Its colour comes from its darkest pixels, not from the diluted fringe.
+    expect(line.color.r).toBeLessThan(60)
+    // The dark column belongs to it; the pale fringe, mostly white, does not.
+    expect(seg.labels[20 * 40 + 20]).toBe(line.id)
+    expect(seg.labels[20 * 40 + 21]).not.toBe(line.id)
+  })
+
+  it('does not mistake anti-aliasing between two regions for a thin feature', () => {
+    // A soft edge three pixels wide: every in-between colour is a blend of the two sides.
+    const image = paint(40, 20, (x) => {
+      const v = x < 18 ? 0 : x > 20 ? 255 : (x - 17) * 64
+      return [v, v, v, 255]
+    })
+    expect(segment(image, DEFAULT_PARAMS).regions).toHaveLength(2)
+  })
+
+  it('lets an outline claim its own pixels before its neighbours can', () => {
+    // A dark outline two pixels wide between a red and a white area, with noise
+    // that leaves it without a clean 2x2 block along most of its length.
+    let seed = 11
+    const jitter = () => {
+      seed = (seed * 1664525 + 1013904223) >>> 0
+      return ((seed >>> 24) % 41) - 20
+    }
+    const image = paint(60, 60, (x, y) => {
+      if (x === 29 || x === 30) {
+        const v = y >= 26 && y < 34 ? 30 : Math.max(0, 30 + jitter())
+        return [v, v, v, 255]
+      }
+      return x < 29 ? RED : WHITE
+    })
+    const seg = segment(image, DEFAULT_PARAMS)
+    const column = Array.from({ length: 60 }, (_, y) => seg.labels[y * 60 + 29])
+    const outline = seg.labels[30 * 60 + 29]
+    expect(seg.regions[outline].color.r).toBeLessThan(80)
+    // The whole length of the outline is one region, not dashes.
+    expect(column.every((label) => label === outline)).toBe(true)
+  })
+
   it('treats transparency as its own region, whatever colour hides under it', () => {
     const image = paint(30, 30, (x, y) => (x >= 8 && x < 22 && y >= 8 && y < 22 ? RED : [x * 8, y * 8, 99, 0]))
     const seg = segment(image, DEFAULT_PARAMS)

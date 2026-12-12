@@ -106,6 +106,13 @@ export const CORPUS: CorpusCase[] = [
     expected: { shapes: 3, shapesTolerance: 1, anchors: 12, gradients: [] },
   },
   {
+    id: 'thin-lines',
+    set: 'flat',
+    description: 'Hairlines: a straight stroke, a circle outline and a curve, about a pixel wide at 256 px',
+    // The disc inside the circle outline is cut off from the background, so it may come out as a fifth shape.
+    expected: { shapes: 4, shapesTolerance: 1, anchors: 22, gradients: [] },
+  },
+  {
     id: 'linear-2stop',
     set: 'gradient',
     description: 'Full-canvas diagonal two-stop linear gradient',

@@ -61,7 +61,7 @@ export function fitEdge(xs: Float64Array, ys: Float64Array, closed: boolean, par
   }
 
   const out: Segment[] = []
-  const stats = { maxError: 0, sumSquares: 0, samples: 0 }
+  const stats = newStats()
 
   if (!closed) {
     const fitter = new SpanFitter(px, py, tolerance, lineTolerance, runTolerance, out, stats)
@@ -85,28 +85,34 @@ export function fitEdge(xs: Float64Array, ys: Float64Array, closed: boolean, par
   let sharpest = 0
   for (let i = 1; i < n; i++) if (angles[i] > angles[sharpest]) sharpest = i
   let { ux, uy } = unroll(px, py, sharpest)
-  const probe = new SpanFitter(ux, uy, tolerance, lineTolerance, runTolerance, [], { maxError: 0, sumSquares: 0, samples: 0 })
+  const probe = new SpanFitter(ux, uy, tolerance, lineTolerance, runTolerance, [], newStats())
   const runs = probe.findRuns(0, n)
-  let start: number
-  if (runs.length > 0) {
-    start = (sharpest + runs[0][0]) % n
-  } else {
-    // No straight parts: start at the rightmost point, so anchors land on the extremes.
-    start = 0
-    for (let i = 1; i < n; i++) if (px[i] > px[start]) start = i
-  }
-  // Extra samples past the seam let the last curve run on into the first line.
+  const start = runs.length > 0 ? (sharpest + runs[0][0]) % n : 0
+
+  // Curves only, starting from the rightmost point so that anchors land on the
+  // extremes. At least four, as a designer would draw a closed shape.
+  let rightmost = 0
+  for (let i = 1; i < n; i++) if (px[i] > px[rightmost]) rightmost = i
+  const curved = unroll(px, py, rightmost)
+  const curvedFitter = new SpanFitter(curved.ux, curved.uy, tolerance, lineTolerance, runTolerance, [], newStats())
+  curvedFitter.smoothLoop(n, 4)
+  const curvedResult = { start: { x: curved.ux[0], y: curved.uy[0] }, segs: curvedFitter.out, ...curvedFitter.stats }
+  if (runs.length === 0) return curvedResult
+
+  // With straight runs as lines. Extra samples past the seam let the last curve run
+  // on into the first line.
   ;({ ux, uy } = unroll(px, py, start, WRAP_SAMPLES))
   const fitter = new SpanFitter(ux, uy, tolerance, lineTolerance, runTolerance, out, stats)
-  let first = 0
-  if (runs.length > 0) {
-    const seam = fitter.runDirection(0, runs[0][1] - runs[0][0])
-    first = fitter.span(0, n, seam, seam, true)
-  } else {
-    // A smooth loop with no straight parts gets at least four curves, as a designer would draw it.
-    fitter.smoothLoop(n, 4)
-  }
+  const seam = fitter.runDirection(0, runs[0][1] - runs[0][0])
+  const first = fitter.span(0, n, seam, seam, true)
+  // A nearly straight stretch of a curve also passes for a run. Lines are only
+  // worth having when they do not cost extra segments.
+  if (curvedResult.segs.length < out.length) return curvedResult
   return { start: { x: ux[first], y: uy[first] }, segs: out, ...stats }
+}
+
+function newStats() {
+  return { maxError: 0, sumSquares: 0, samples: 0 }
 }
 
 function polygon(xs: Float64Array, ys: Float64Array, closed: boolean): FittedEdge {
@@ -270,8 +276,8 @@ class SpanFitter {
     private tolerance: number,
     private lineTolerance: number,
     private runTolerance: number,
-    private out: Segment[],
-    private stats: { maxError: number; sumSquares: number; samples: number },
+    public out: Segment[],
+    public stats: { maxError: number; sumSquares: number; samples: number },
   ) {}
 
   /**
@@ -297,6 +303,10 @@ class SpanFitter {
       this.emit(this.plan(a, b, startTangent, endTangent, 1, false))
       return a
     }
+    // A nearly straight stretch of a curve also passes for a run. Lines are only
+    // worth having when they do not cost extra segments, so price the span as curves alone.
+    const curvesOnly = wrap ? null : this.plan(a, b, startTangent, endTangent, 1, false)
+
     const starts = runs.map((run) => run[0])
     const ends = runs.map((run) => run[1])
     const directions = runs.map((run) => this.runDirection(run[0], run[1]))
@@ -336,6 +346,11 @@ class SpanFitter {
       plans.push(best!.plan)
     }
 
+    const withLines = runs.length + plans.reduce((sum, plan) => sum + (plan ? plan.fits.length : 0), 0)
+    if (curvesOnly && curvesOnly.fits.length < withLines) {
+      this.emit(curvesOnly)
+      return a
+    }
     for (let k = 0; k <= last; k++) {
       if (plans[k]) this.emit(plans[k]!)
       this.line(ends[k], this.deviation(starts[k], ends[k]))

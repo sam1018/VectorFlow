@@ -327,15 +327,7 @@ Similarity (SSIM 0.997 to 1.000) is above VTracer on every flat case and level w
 
 The thresholds behind these numbers were tuned on this corpus, which is small and geometric. Matching it exactly shows the approach works on clean artwork; it does not show how it generalizes.
 
-**Result on a real image.** `data/cartoon-boy-arms-crossed.jpg` (1200×896 JPEG, outlined cartoon with soft shading):
-
-| Tracer | SSIM | Visibly different | Shapes | Anchors | SVG size |
-|---|---|---|---|---|---|
-| VectorFlow, default | 0.962 | 4.4% | 149 | 2,319 | 92 KB |
-| VectorFlow, denoise 16 | 0.982 | 4.3% | 172 | 2,011 | 82 KB |
-| VTracer, default | 0.986 | 3.5% | 883 | 9,592 | 348 KB |
-
-With denoising on, VectorFlow is close to VTracer's fidelity with about a fifth of the anchors and shapes. Without it, thin outlines break up and VTracer is clearly more faithful. VTracer is still ahead on fidelity either way. Denoising is off by default until Auto mode (M5) can decide when to turn it on.
+**Result on real images.** See "Thin features" below for current numbers; at the end of milestone 1 the engine lost thin outlines and trailed VTracer on the one image then available.
 
 **Speed.** About 0.1 s for a 1024×1024 corpus image and 0.15 s for the cartoon (0.35 s with denoising), in Node on an Apple-silicon laptop. That is well inside the 3 s target, and slower than the native baselines.
 
@@ -353,9 +345,40 @@ With denoising on, VectorFlow is close to VTracer's fidelity with about a fifth 
 
 ### Not done yet
 
-- **Thin features.** A region needs a 2×2 block of near-identical pixels to exist. Lines thinner than two pixels are absorbed by their neighbours. This is the main cause of the fidelity gap on the cartoon and needs its own solution, likely before or alongside line art.
+- **Thin features as strokes.** Hairlines are now kept (see below), but as filled outlines. A line a pixel wide would be better as a stroked centreline, which is the deferred line-art work.
+- **Small text and tiny details.** Letters a few pixels tall are only partly recovered.
 - **Intersection check (S5 step 4).** Fitted edges are not yet tested against each other, so a very loose tolerance could make neighbouring shapes cross.
 - **Palette limit (S3 step 6)** and **background detection (S7)**: deferred to M3, when their controls exist.
 - **Seam guard and general stacking (S7)**: still M2. Side-by-side shapes can show hairline seams.
 - **Quality levels**: only the Balanced behaviour exists.
-- **More real images.** One contributed image is not a test set.
+- **More real images.** Four images are a start, not a test set, and only one of them can be published.
+
+
+### Thin features (after milestone 1)
+
+Milestone 1 required every region to contain a 2×2 block of near-identical pixels, so lines a pixel or two wide vanished and noisy outlines broke into dashes. Segmentation now works in these steps:
+
+1. **Cores**, as before: components of near-identical pixels that contain a 2×2 block.
+2. **Capped growth.** Cores spread over pixels that plainly match them. An outline with only patches of clean core reaches along its length here.
+3. **Thin-feature seeding.** A remaining pixel is foreign when it is neither a blend of nearby cores nor, along each of four directions, a blend of the pixels three steps away on either side. Anti-aliasing and soft edges pass one of those tests; a dark line between two light areas passes neither. Connected groups of foreign pixels become regions, coloured from their least diluted quarter.
+4. **Seeded region growing.** Every remaining pixel joins a neighbouring region, cheapest colour match first. Regions therefore spread through pixels that match them before any region is forced onto pixels that do not. Matching is against the region's local colour, carried along as it grows, not its overall mean, so shaded regions behave.
+5. **Connectivity repair and merging.** Labels left in several pieces are split or regrown. A thin feature merges with a neighbour of similar colour under a looser threshold, because its colour is only an estimate.
+
+Boundary sampling changed to match: where a region is only one or two pixels thick, both of its edges fall inside the pixels being read, so its width and centre are taken together from the coverage across its whole cross-section.
+
+Curve fitting gained one rule: a span is priced both with its straight runs as lines and as curves alone, and lines are kept only when they do not cost more segments. Nearly straight stretches of a gentle curve were otherwise chopped into alternating lines and curves.
+
+**Corpus.** A ninth flat case, `thin-lines` (strokes about 1.25 px wide at 256 px), is enforced. VectorFlow reproduces its 22 anchors exactly at 1024 px and meets every target at 256 px, where VTracer loses most of the lines (SSIM 0.917).
+
+**Real images**, each at its own resolution, VectorFlow with denoise 16 against VTracer at its defaults. Only the first is in the repository; the other three are examples held locally in the git-ignored `data/local/` because they cannot be redistributed:
+
+| Image | VectorFlow SSIM | VectorFlow anchors | VTracer SSIM | VTracer anchors |
+|---|---|---|---|---|
+| cartoon-boy-arms-crossed | 0.986 | 1,836 | 0.986 | 9,592 |
+| gradient-bird-logo | 0.962 | 752 | 0.956 | 5,490 |
+| interior-woman-plants | 0.931 | 3,381 | 0.927 | 15,832 |
+| logo-designing-banner | 0.955 | 2,578 | 0.958 | 20,024 |
+
+Fidelity is now level with VTracer, slightly ahead on three images and slightly behind on one, with roughly a fifth to an eighth of the anchors. Without denoising VectorFlow is a little lower (0.984, 0.961, 0.923, 0.953). SSIM rewards reproducing a JPEG's soft edges, which a clean vector deliberately does not do, so these numbers understate both tracers.
+
+Seen by eye, the largest remaining loss is gradients: in the bird logo, a wing of separately shaded feathers comes out as one flat shape. That is milestone 2.

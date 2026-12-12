@@ -1,4 +1,4 @@
-import { readdirSync } from 'node:fs'
+import { existsSync, readdirSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 import { vectorize as vtracerVectorize } from '@neplex/vectorizer'
 import sharp from 'sharp'
@@ -29,12 +29,18 @@ const CONTENDERS: Contender[] = [
  * only similarity to the source and the complexity of the output, side by side.
  */
 export async function realWorldReport(): Promise<string> {
-  const files = readdirSync(DATA_DIR)
-    .filter((name) => /\.(png|jpe?g|webp)$/i.test(name))
-    .sort()
+  // data/local/ holds images that may be tested with but not published; it is not in git.
+  const list = (dir: string, prefix: string): string[] =>
+    existsSync(dir)
+      ? readdirSync(dir)
+          .filter((name) => /\.(png|jpe?g|webp)$/i.test(name))
+          .sort()
+          .map((name) => prefix + name)
+      : []
+  const files = [...list(DATA_DIR, ''), ...list(DATA_DIR + 'local/', 'local/')]
   if (files.length === 0) return ''
 
-  let md = `\n## Real-world images\n\nImages from \`data/\`, at their own resolution. No targets apply; similarity is against the source image.\n\n`
+  let md = `\n## Real-world images\n\nImages from \`data/\` (and \`data/local/\`, which is not in the repository), at their own resolution. No targets apply; similarity is against the source image.\n\n`
   md += `| Image | Size | Tracer | SSIM | Mean ΔE | Visibly different | Shapes | Anchors | Bytes | ms |\n|---|---|---|---|---|---|---|---|---|---|\n`
   for (const file of files) {
     const { data, info } = await sharp(DATA_DIR + file).ensureAlpha().raw().toBuffer({ resolveWithObject: true })

@@ -36,7 +36,11 @@ Add one row per image so its origin and licence are on record.
 
 | File | Description | Author or source | Licence |
 |---|---|---|---|
-| `cartoon-boy-arms-crossed.jpg` | Cartoon boy with crossed arms on white; outlined flat colours with soft shading, 1200×896 JPEG | Anika Sayiara Sarah | © Anika Sayiara Sarah, all rights reserved. Included with permission for testing only. |
+| `cartoon-boy-arms-crossed.jpg` | Cartoon boy with crossed arms on white; outlined flat colours with soft shading, 1200×896 JPEG | Sarah Saiyara | © Sarah Saiyara, all rights reserved. Included with permission for testing only. |
+
+## Images that cannot be published
+
+Images you may use for testing but have no right to redistribute, such as examples collected from elsewhere, go in `data/local/`. That folder is ignored by git, so nothing in it is ever committed or published. The test report still measures those images on your own machine.
 
 ## If you have the original vector
 

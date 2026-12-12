@@ -2,7 +2,7 @@
 
 This document turns the [design brief](design-brief.md) into concrete engineering decisions. The brief says what the product should do; this says how v1 will be built, what is deferred, and how we will know it works.
 
-Status: milestones 0, 1 and 2 are implemented; section 13 records what was built, what changed from this plan, and what is still missing. The rest is proposed. Numeric targets are starting points to be tuned against the test corpus.
+Status: milestones 0 to 3 are implemented; section 13 records what was built, what changed from this plan, and what is still missing. The rest is proposed. Numeric targets are starting points to be tuned against the test corpus.
 
 ## 1. Decisions at a glance
 
@@ -291,7 +291,7 @@ Corpus tests run in Vitest under Node and in CI on every push. A metrics table i
 | M0 (done) | Scaffold, corpus, metrics harness, baseline runs, CI | Corpus renders, metrics run, baseline numbers are recorded, and a trivial tracer fails the targets visibly |
 | M1 (done) | Flat pipeline: S1, S3 without gradients, S4, S5, S7, S8 | Flat corpus meets similarity, anchor and topology targets |
 | M2 (done) | Gradients and alpha: S6, stacked output, seam guard | Gradient corpus meets count, type and angle targets |
-| M3 | Studio: import, worker, controls, compare modes, X-Ray, statistics | Every control changes real output; the UI stays responsive during runs |
+| M3 (done) | Studio: import, worker, controls, compare modes, X-Ray, statistics | Every control changes real output; the UI stays responsive during runs |
 | M4 | Export, quality inspector, run snapshots | Exports pass the independent render check |
 | M5 | Auto mode, presets, large-image and performance hardening | Speed targets met; Auto picks the expected preset across the corpus |
 | Later | Centreline line art, AI advisor, layer editing, elliptical and focal radial gradients, WebAssembly | |
@@ -348,7 +348,6 @@ The thresholds behind these numbers were tuned on this corpus, which is small an
 - **Thin features as strokes.** Hairlines are now kept (see below), but as filled outlines. A line a pixel wide would be better as a stroked centreline, which is the deferred line-art work.
 - **Small text and tiny details.** Letters a few pixels tall are only partly recovered.
 - **Intersection check (S5 step 4).** Fitted edges are not yet tested against each other, so a very loose tolerance could make neighbouring shapes cross.
-- **Palette limit (S3 step 6)** and **background detection (S7)**: deferred to M3, when their controls exist.
 - **Quality levels**: only the Balanced behaviour exists.
 - **More real images.** Four images are a start, not a test set, and only one of them can be published.
 
@@ -423,3 +422,36 @@ VectorFlow is now ahead of VTracer on fidelity for all four, with about a quarte
 - Borders between split pieces follow noisy pixel boundaries and can be ragged.
 - A gradient whose direction changes within one shape has no SVG equivalent and is approximated by pieces.
 - Elliptical and off-centre-focus radial gradients are not fitted.
+
+### Milestone 3: the studio
+
+Built: the application around the engine. `npm run dev` starts it.
+
+**What it does.**
+
+- *Import.* Drag and drop or a file picker. Files that are not images, are over 50 MB or over 64 megapixels are refused with a message saying why. Images over 4 megapixels are scaled down for tracing, and the Image panel says so.
+- *Worker.* The engine runs in a Web Worker and reports each stage as it starts, shown in a status line under the canvas with a Cancel button. A failed or cancelled run leaves the previous result in place.
+- *Controls.* Nine sliders and three toggles, plus five presets. Each slider is bound to one engine parameter. Changing a control retraces after a short pause.
+- *Comparison.* Side by side, a draggable slider, and onion skin with adjustable opacity. Original and vector share one zoom and pan, so they are always at the same place and scale. Scroll pans; pinch or Ctrl-scroll zooms about the pointer.
+- *X-Ray.* Outlines, anchor points and control handles, each switchable, drawn at a constant size on screen at any zoom.
+- *Inspector.* Image details, live statistics, and the list of shapes front to back. A shape can be selected (it is outlined on the canvas), hidden, and, if its fill is flat, recoloured.
+- *Download.* The SVG as shown, including any inspector changes. The fuller export options are milestone 4.
+
+**Engine additions.** A colour limit (flat fills clustered in Oklab by area, neighbours that end up alike merged, gradients untouched), detection of the background as the region lining most of the image border, parameter presets, and a per-stage progress callback. Shapes whose outline collapses to a single segment are now dropped.
+
+**How "what is displayed is what is exported" holds.** The vector on the canvas is the serialized SVG itself, shown as an image; the download is that same string. X-Ray and the statistics are computed from the same document. A browser test checks that the number of anchors X-Ray draws equals the number the statistics report.
+
+**Verification.** `tests/ui/studio.test.ts` drives the real app in headless Chromium, 21 checks in all. Each slider, toggle and preset must change the SVG shown; turning gradients off must leave none; a colour limit of 3 must leave at most 3 flat colours; hiding the background or a shape must change the output without a retrace; cancelling must keep the previous result; the longest gap between animation frames during a trace must stay under a quarter of a second. All pass, and CI runs them.
+
+**Design.** Graphite panels with hairline separators, IBM Plex Sans, and a single accent: the magenta that vector tools use for guides, which marks what is active and draws the X-Ray overlay. The artwork is the only colourful thing on screen.
+
+**Deviations and what is not built.**
+
+- *Cancellation* terminates the worker instead of asking the engine to stop, which was the plan's fallback. Traces take under two seconds, so nothing worth keeping is lost. The engine is still one synchronous call, and there is no cache of intermediate stages: every change reruns the whole pipeline.
+- *Undo and redo* are not built.
+- *Quality levels* (Fast Preview, Balanced, Maximum) are not built; there is one behaviour.
+- *Shapes cannot be selected by clicking the canvas*, only from the list, and cannot be renamed or reordered.
+- *Inspector changes are lost on the next trace*, because shape identity does not survive one. The interface does not yet warn about this.
+- *The shapes list is not virtualized.* It is fine at a few hundred shapes and will be slow at several thousand.
+- *Narrow screens* get a stacked layout that works but is not designed for touch.
+- *Not checked in other browsers.* Only Chromium was tested.

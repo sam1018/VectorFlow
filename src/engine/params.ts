@@ -28,6 +28,12 @@ export interface Params {
    * shape by half this much elsewhere. 0 is off, for pure abutting geometry.
    */
   seamGuard: number
+  /**
+   * Maximum number of distinct flat colours. Regions are recoloured to the nearest
+   * of that many, and neighbours that end up alike are merged. Gradients are not
+   * affected. 0 is no limit.
+   */
+  colors: number
 }
 
 export const DEFAULT_PARAMS: Params = {
@@ -39,4 +45,5 @@ export const DEFAULT_PARAMS: Params = {
   gradientSensitivity: 6,
   gradientComplexity: 6,
   seamGuard: 0.4,
+  colors: 0,
 }

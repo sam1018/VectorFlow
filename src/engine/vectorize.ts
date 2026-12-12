@@ -5,6 +5,7 @@ import { assemble } from './stages/assemble'
 import { denoise } from './stages/denoise'
 import { fitEdge } from './stages/fitEdge'
 import { fitFills } from './stages/fills'
+import { limitPalette } from './stages/palette'
 import { placeJunctions } from './stages/junctions'
 import { buildPlanarMap } from './stages/planarMap'
 import { sampleEdge } from './stages/samples'
@@ -12,6 +13,9 @@ import { segment } from './stages/segment'
 import { splitUnfitRegions } from './stages/split'
 
 export type StageId = 'denoise' | 'segment' | 'fills' | 'planarMap' | 'fit' | 'assemble'
+
+/** Stages in the order they run. */
+export const STAGES: StageId[] = ['denoise', 'segment', 'fills', 'planarMap', 'fit', 'assemble']
 
 export interface VectorResult {
   doc: VectorDocument
@@ -26,7 +30,12 @@ export interface VectorResult {
  * Converts a raster image into a vector document: flat colours, linear gradients
  * and radial gradients.
  */
-export function vectorize(image: RasterImage, params: Partial<Params> = {}): VectorResult {
+export function vectorize(
+  image: RasterImage,
+  params: Partial<Params> = {},
+  /** Called as each stage begins, for progress reporting. */
+  onStage?: (stage: StageId) => void,
+): VectorResult {
   const p = { ...DEFAULT_PARAMS, ...params }
   for (const [name, value] of Object.entries(p)) {
     if (!Number.isFinite(value) || value < 0) throw new Error(`Parameter ${name} must be a non-negative number, got ${value}`)
@@ -42,12 +51,15 @@ export function vectorize(image: RasterImage, params: Partial<Params> = {}): Vec
     mark = t
   }
 
+  onStage?.('denoise')
   // Everything downstream reads the smoothed pixels, including the coverage estimates.
   const source = image
   image = denoise(source, p.denoise)
   lap('denoise')
+  onStage?.('segment')
   const seg = segment(image, p)
   lap('segment')
+  onStage?.('fills')
   // Fills come before edges: locating an edge means reading boundary pixels as
   // blends of the two regions' fills.
   let fills = fitFills(image, seg, p)
@@ -58,9 +70,12 @@ export function vectorize(image: RasterImage, params: Partial<Params> = {}): Vec
     if (changed.size === 0) break
     fills = fitFills(image, seg, p, fills, changed)
   }
+  if (p.colors > 0) fills = limitPalette(seg, fills, Math.round(p.colors))
   lap('fills')
+  onStage?.('planarMap')
   const map = buildPlanarMap(seg)
   lap('planarMap')
+  onStage?.('fit')
   const samples = map.edges.map((edge) => sampleEdge(edge, seg, image, fills))
   const { collapsed } = placeJunctions(map, samples)
   const fitted = map.edges.map((edge) => {
@@ -70,6 +85,7 @@ export function vectorize(image: RasterImage, params: Partial<Params> = {}): Vec
     return fitEdge(s.x, s.y, s.closed, p)
   })
   lap('fit')
+  onStage?.('assemble')
   const doc = assemble(seg, map, fitted, fills)
   if (p.seamGuard > 0) doc.seamGuard = p.seamGuard
   lap('assemble')

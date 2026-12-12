@@ -7,13 +7,15 @@
   "scripts": {
     "dev": "vite",
     "build": "vite build",
-    "typecheck": "tsc -p tsconfig.engine.json && tsc -p tsconfig.app.json && tsc -p tsconfig.node.json",
+    "typecheck": "tsc -p tsconfig.engine.json && tsc -p tsconfig.app.json && tsc -p tsconfig.node.json && tsc -p tsconfig.uitest.json",
     "test": "vitest run",
     "corpus": "tsx tests/harness/report.ts"
   },
   "dependencies": {
+    "@fontsource/ibm-plex-sans": "^5.3.1",
     "react": "^19.3.1",
-    "react-dom": "^19.3.1"
+    "react-dom": "^19.3.1",
+    "zustand": "^5.1.0"
   },
   "devDependencies": {
     "@neplex/vectorizer": "^0.1.0",
@@ -23,6 +25,7 @@
     "@types/react": "^19.3.3",
     "@types/react-dom": "^19.3.0",
     "@vitejs/plugin-react": "^6.3.1",
+    "playwright": "^1.66.0",
     "potrace": "^2.1.8",
     "sharp": "^0.35.6",
     "tailwindcss": "^4.3.5",

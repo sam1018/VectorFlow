@@ -2,7 +2,7 @@
 
 An intelligent raster-to-vector reconstruction studio. VectorFlow aims to turn raster images (PNG, JPG, WebP) into clean, lightweight, editable SVG, by reconstructing the underlying shapes and gradients of an image instead of tracing its pixels.
 
-> **Status: milestones 0 to 2 of 6 complete.** The engine vectorizes flat colours, thin lines, and linear and radial gradients, and passes its whole test corpus. The studio interface and export are not built yet, so there is no usable app: the engine runs from tests and the corpus report only.
+> **Status: milestones 0 to 3 of 6 complete.** The studio is usable: open an image, adjust the controls, compare the result with the original, inspect the paths in X-Ray, and download the SVG. Fuller export options, a quality report, and Auto mode are still to come.
 
 ## Why
 
@@ -16,7 +16,7 @@ Conventional tracing tools tend to produce too many anchor points, jagged curves
 
 ## Pipeline
 
-All five stages exist in the engine. The interface around them is next.
+All five stages exist in the engine.
 
 1. **Analysis and preprocessing**: edge-preserving filtering, alpha handling, perceptual colour space (Oklab).
 2. **Region segmentation**: spatially aware, gradient-aware grouping of pixels into meaningful regions.
@@ -40,16 +40,26 @@ All five stages exist in the engine. The interface around them is next.
 - Web Workers (and WebAssembly where it pays off) for the processing engine
 - Optional lightweight backend for the AI mode
 
+## Using the studio
+
+```sh
+npm install
+npm run dev
+```
+
+Then open the address it prints. Drop an image onto the window, or choose one. Everything runs in the browser; the image is not uploaded anywhere.
+
 ## Development
 
 Requires Node.js 22 or newer.
 
 ```sh
 npm install
-npm test            # unit tests and corpus checks
+npx playwright install chromium   # once, for the interface tests
+npm test            # unit tests, corpus checks and interface tests
 npm run typecheck
 npm run corpus      # run all tracers over the corpus, write reports/corpus-report.md
-npm run dev         # start the app shell
+npm run dev         # start the studio
 ```
 
 `npm run corpus` measures each tracer against hand-written ground-truth SVGs in `tests/corpus/ground-truth`, and against the contributed images in `data/`. It compares VectorFlow with two existing tracers, VTracer and Potrace, and a deliberately bad floor. Current results are in [the architecture doc](docs/architecture.md#13-implementation-status).

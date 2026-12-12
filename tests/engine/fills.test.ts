@@ -201,3 +201,58 @@ describe('vectorize', () => {
     expect(serializeSvg(off)).not.toContain('stroke')
   })
 })
+
+describe('colour limit', () => {
+  // Four vertical bands: two reds that differ slightly, and two blues that differ slightly.
+  const bands = paint(160, 60, (x) => (x < 40 ? [230, 40, 40] : x < 80 ? [200, 30, 30] : x < 120 ? [30, 60, 220] : [40, 80, 250]))
+
+  it('leaves the colours alone when the limit is not reached', () => {
+    const { doc } = vectorize(bands, { colors: 8 })
+    expect(doc.shapes).toHaveLength(4)
+  })
+
+  it('recolours to the nearest of the allowed colours and merges neighbours that end up alike', () => {
+    const { doc, stats } = vectorize(bands, { colors: 2 })
+    expect(stats.flatColors).toBe(2)
+    // The two reds are neighbours and become one shape, as do the two blues.
+    expect(doc.shapes).toHaveLength(2)
+    const reds = doc.shapes.map((shape) => (shape.fill.kind === 'flat' ? shape.fill.color.r : -1)).sort((a, b) => a - b)
+    expect(reds[0]).toBeGreaterThan(25)
+    expect(reds[0]).toBeLessThan(45)
+    expect(reds[1]).toBeGreaterThan(195)
+    expect(reds[1]).toBeLessThan(235)
+  })
+
+  it('does not flatten gradients', () => {
+    const image = paint(160, 60, (x, y) => (y < 30 ? mix(RED, BLUE, x / 160) : x < 80 ? GOLD : [240, 190, 50]))
+    const { doc, stats } = vectorize(image, { colors: 2 })
+    expect(stats.gradients).toBe(1)
+    expect(doc.shapes.some((shape) => shape.fill.kind === 'gradient')).toBe(true)
+  })
+})
+
+describe('background', () => {
+  it('marks the region lining the image border, and only that one', () => {
+    const image = paint(80, 80, (x, y) => (Math.hypot(x - 40, y - 40) < 22 ? RED : GOLD))
+    const { doc } = vectorize(image)
+    expect(doc.shapes.map((shape) => shape.role)).toEqual(['background', 'artwork'])
+  })
+
+  it('marks nothing when no region dominates the border', () => {
+    const image = paint(80, 80, (x, y) => (x < 40 ? (y < 40 ? RED : GOLD) : y < 40 ? BLUE : [20, 160, 90]))
+    const { doc } = vectorize(image)
+    expect(doc.shapes.every((shape) => shape.role === 'artwork')).toBe(true)
+  })
+})
+
+describe('progress', () => {
+  it('reports every stage once, in order', () => {
+    const stages: string[] = []
+    vectorize(
+      paint(40, 40, () => RED),
+      {},
+      (stage) => stages.push(stage),
+    )
+    expect(stages).toEqual(['denoise', 'segment', 'fills', 'planarMap', 'fit', 'assemble'])
+  })
+})

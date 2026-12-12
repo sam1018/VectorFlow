@@ -70,6 +70,24 @@ export function assemble(seg: Segmentation, map: PlanarMap, fitted: FittedEdge[]
     .filter((region) => !region.transparent)
     .sort((a, b) => map.faces[b.id].outer.area - map.faces[a.id].outer.area)
 
+  // The background, if there is one: the region that lines most of the image border.
+  const { width: w, height: h, labels } = seg
+  const onBorder = new Int32Array(regions.length)
+  for (let x = 0; x < w; x++) {
+    onBorder[labels[x]]++
+    onBorder[labels[(h - 1) * w + x]]++
+  }
+  for (let y = 0; y < h; y++) {
+    onBorder[labels[y * w]]++
+    onBorder[labels[y * w + w - 1]]++
+  }
+  let background = -1
+  for (const region of regions) {
+    if (!region.transparent && onBorder[region.id] > w + h && (background < 0 || onBorder[region.id] > onBorder[background])) {
+      background = region.id
+    }
+  }
+
   const paintIndex = new Map<number, number>()
   order.forEach((region, index) => paintIndex.set(region.id, index))
 
@@ -113,7 +131,7 @@ export function assemble(seg: Segmentation, map: PlanarMap, fitted: FittedEdge[]
       id: `s${index}`,
       fill: shapeFill,
       subpaths: loops.map(subpath),
-      role: 'artwork',
+      role: region.id === background ? 'background' : 'artwork',
       visible: true,
       approximated: fill.approximated,
       fitError: { max, rms: samples > 0 ? Math.sqrt(sumSquares / samples) : 0 },
@@ -122,7 +140,10 @@ export function assemble(seg: Segmentation, map: PlanarMap, fitted: FittedEdge[]
     }
   })
 
-  return { width: seg.width, height: seg.height, gradients, shapes }
+  // A region squeezed between collapsed edges can be left with an outline of one
+  // segment or none, which encloses nothing. Such shapes are dropped.
+  const drawable = shapes.filter((shape) => shape.subpaths[0].segs.length >= 2)
+  return { width: seg.width, height: seg.height, gradients, shapes: drawable }
 }
 
 function toRgba(c: number[]) {

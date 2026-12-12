@@ -1,7 +1,8 @@
-import { useMemo } from 'react'
-import { serializeSvg } from '../../engine'
+import { useMemo, useState } from 'react'
+import { exportSvg } from '../../export/exportSvg'
 import { applyEdits, useStudio, type CompareMode } from '../store'
 import { fitToView, zoomBy, zoomTo } from '../view'
+import { downloadText, ExportDialog, svgFilename } from './ExportDialog'
 
 const MODES: { id: CompareMode; label: string }[] = [
   { id: 'side', label: 'Side by side' },
@@ -26,15 +27,13 @@ export function Toolbar({ onChoose }: { onChoose(): void }) {
   const set = useStudio((s) => s.set)
   const ready = source !== null
 
-  const svg = useMemo(() => (result ? serializeSvg(applyEdits(result.doc, edits, hideBackground)) : null), [result, edits, hideBackground])
-  const download = () => {
-    if (!svg || !source) return
-    const url = URL.createObjectURL(new Blob([svg], { type: 'image/svg+xml' }))
-    const link = document.createElement('a')
-    link.href = url
-    link.download = source.name.replace(/\.[^.]+$/, '') + '.svg'
-    link.click()
-    URL.revokeObjectURL(url)
+  const exportOptions = useStudio((s) => s.exportOptions)
+  const [exporting, setExporting] = useState(false)
+  const doc = useMemo(() => (result ? applyEdits(result.doc, edits, hideBackground) : null), [result, edits, hideBackground])
+  // One click saves with the options last chosen in the export dialog.
+  const download = async () => {
+    if (!doc || !source) return
+    downloadText(await exportSvg(doc, exportOptions), svgFilename(source.name))
   }
 
   return (
@@ -121,13 +120,17 @@ export function Toolbar({ onChoose }: { onChoose(): void }) {
 
       <div className="mx-2 h-5 w-px bg-line" />
 
+      <button className={button} disabled={!doc} onClick={() => setExporting(true)}>
+        Export options
+      </button>
       <button
-        disabled={!svg}
+        disabled={!doc}
         onClick={download}
         className="rounded bg-accent px-3 py-1 font-medium text-accent-ink hover:brightness-110 disabled:bg-raised disabled:text-muted disabled:hover:brightness-100"
       >
         Download SVG
       </button>
+      <ExportDialog open={exporting} onClose={() => setExporting(false)} />
     </header>
   )
 }

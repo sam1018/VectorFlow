@@ -2,7 +2,7 @@
 
 This document turns the [design brief](design-brief.md) into concrete engineering decisions. The brief says what the product should do; this says how v1 will be built, what is deferred, and how we will know it works.
 
-Status: milestones 0 to 3 are implemented; section 13 records what was built, what changed from this plan, and what is still missing. The rest is proposed. Numeric targets are starting points to be tuned against the test corpus.
+Status: milestones 0 to 4 are implemented; section 13 records what was built, what changed from this plan, and what is still missing. The rest is proposed. Numeric targets are starting points to be tuned against the test corpus.
 
 ## 1. Decisions at a glance
 
@@ -292,7 +292,7 @@ Corpus tests run in Vitest under Node and in CI on every push. A metrics table i
 | M1 (done) | Flat pipeline: S1, S3 without gradients, S4, S5, S7, S8 | Flat corpus meets similarity, anchor and topology targets |
 | M2 (done) | Gradients and alpha: S6, stacked output, seam guard | Gradient corpus meets count, type and angle targets |
 | M3 (done) | Studio: import, worker, controls, compare modes, X-Ray, statistics | Every control changes real output; the UI stays responsive during runs |
-| M4 | Export, quality inspector, run snapshots | Exports pass the independent render check |
+| M4 (done) | Export, quality inspector, run snapshots | Exports pass the independent render check |
 | M5 | Auto mode, presets, large-image and performance hardening | Speed targets met; Auto picks the expected preset across the corpus |
 | Later | Centreline line art, AI advisor, layer editing, elliptical and focal radial gradients, WebAssembly | |
 
@@ -455,3 +455,30 @@ Built: the application around the engine. `npm run dev` starts it.
 - *The shapes list is not virtualized.* It is fine at a few hundred shapes and will be slow at several thousand.
 - *Narrow screens* get a stacked layout that works but is not designed for touch.
 - *Not checked in other browsers.* Only Chromium was tested.
+
+### Milestone 4: export and quality
+
+Built: export options, the quality report, and snapshots for comparing results.
+
+**Export.** An export dialog offers two formats and a choice of 0 to 3 decimal places, shows the resulting file size and the code itself, and can copy the code or download it. The toolbar's one-click download uses whatever was last chosen there.
+
+- *Readable* is the engine's own serializer: indented, one shape per line.
+- *Minified* runs SVGO, loaded only when asked for (about 560 KB, in its own chunk). Three of its default steps are turned off so the file stays editable: shape ids are kept, the artwork group is kept, and separate shapes are not merged into one path.
+- Gradients that come out identical at the chosen precision now share one definition.
+- No export contains raster data, scripts or external references; a test checks this.
+
+**Independent render check.** For every corpus case, the minified export is rendered by resvg and compared with the readable one: SSIM above 0.999 and under 0.2% of pixels different, with the same number of shapes and gradients, in fewer bytes. Both are also compared with the original. This is the milestone's "done when", and it passes for all 13 cases.
+
+**Quality report.** The Quality panel shows similarity (SSIM), average colour difference, the share of pixels visibly off, and the largest and typical curve error. Similarity is measured on the real export: the SVG text is drawn by the browser at the source's size and compared with the source in a second worker. The panel states that these are measurements in this browser, and that a soft or noisy original lowers them even when the trace is good. While a new measurement is running it says so; it never shows the figure for a previous picture.
+
+**Snapshots.** "Keep this result" stores the current result with its settings, anchor count, similarity and size, up to eight per image. Clicking a kept result brings back its picture and its settings without tracing again. On the cartoon, three kept results read 2,342 anchors at 0.989, 1,553 at 0.986 and 699 at 0.977, which is the fidelity-against-complexity trade the brief asks the interface to make visible.
+
+**Verification.** 19 new engine tests and 3 new browser tests. The browser tests check that the similarity figure responds when the picture changes, that the copied text, the dialog's download and the toolbar's download are byte-for-byte the same, and that restoring a snapshot restores both picture and settings.
+
+**Deviations and limits.**
+
+- The canvas preview is always the readable export at two decimals. A file exported at 0 decimals differs from the preview by up to half a pixel per point; the quality figures describe the preview.
+- Snapshots are a list, not a chart. With at most eight results, three numbers per row read faster than a plot.
+- Snapshots live in memory only and are cleared when another image is opened or the page is reloaded.
+- There is no difference view that highlights where vector and original disagree.
+- SVGO's remaining default steps are trusted to preserve the picture; the render check covers the corpus, not every possible document.

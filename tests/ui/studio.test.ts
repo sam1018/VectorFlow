@@ -1,4 +1,4 @@
-import { mkdtempSync, writeFileSync } from 'node:fs'
+import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { chromium, type Browser, type Page } from 'playwright'
@@ -29,7 +29,11 @@ beforeAll(async () => {
   if (!address || typeof address === 'string') throw new Error('Dev server did not report a port')
   url = `http://127.0.0.1:${address.port}/`
   browser = await chromium.launch()
-  page = await browser.newPage({ viewport: { width: 1440, height: 900 } })
+  const context = await browser.newContext({
+    viewport: { width: 1440, height: 900 },
+    permissions: ['clipboard-read', 'clipboard-write'],
+  })
+  page = await context.newPage()
   page.on('pageerror', (error) => pageErrors.push(error.message))
   page.on('console', (message) => {
     // This test reads the shown SVG by fetching its blob URL, and now and then
@@ -189,6 +193,94 @@ describe('studio', () => {
     expect(await zoomLabel()).toBe('125%')
     await page.getByRole('button', { name: 'Fit' }).click()
     expect(await zoomLabel()).not.toBe('125%')
+  }, TIMEOUT)
+
+  it('reports how closely the vector matches the original', async () => {
+    // Trace afresh, so that the hidden and recoloured shapes of earlier steps are gone.
+    await expectNewOutput(() => page.getByLabel('Preset').selectOption('flat-logo'))
+    await expectNewOutput(() => page.getByLabel('Preset').selectOption('balanced'))
+    const similarity = page.locator('dt', { hasText: /^Similarity$/ }).locator('xpath=following-sibling::dd')
+    await expect.poll(() => similarity.innerText(), { timeout: 20_000 }).toMatch(/^0\.\d{3}$/)
+    expect(Number(await similarity.innerText())).toBeGreaterThan(0.9)
+    expect(await stat('Pixels visibly off')).toBeLessThan(20)
+    // Hiding the background makes the vector differ from the original, and the report must say so.
+    const before = Number(await similarity.innerText())
+    await page.getByLabel('Hide background').check()
+    // While it is being measured again the panel says so, never the old figure.
+    await expect.poll(async () => Number(await similarity.innerText()) || 1, { timeout: 20_000 }).toBeLessThan(before - 0.1)
+    await page.getByLabel('Hide background').uncheck()
+    await expect.poll(async () => Number(await similarity.innerText()) || 0, { timeout: 20_000 }).toBeGreaterThan(0.9)
+  }, TIMEOUT)
+
+  it('exports readable or minified code, to the clipboard or a file', async () => {
+    const code = () => page.getByTestId('export-code').innerText()
+    const size = async () => {
+      const text = await page.getByTestId('export-size').innerText()
+      return Number(text.replace(/[^0-9.]/g, '')) * (text.includes('KB') ? 1024 : 1)
+    }
+    await page.getByRole('button', { name: 'Export options' }).click()
+    await page.getByTestId('export-size').waitFor()
+    const readable = await code()
+    const readableSize = await size()
+    expect(readable.startsWith('<svg xmlns="http://www.w3.org/2000/svg"')).toBe(true)
+    expect(readable).toContain('\n')
+
+    await page.getByLabel('Minified').check()
+    await expect.poll(size, { timeout: 30_000 }).toBeLessThan(readableSize)
+    const minifiedSize = await size()
+    expect(await code()).not.toContain('\n')
+
+    await page.getByLabel('Decimal places').selectOption('0')
+    await expect.poll(size, { timeout: 30_000 }).toBeLessThan(minifiedSize)
+
+    await page.getByRole('button', { name: 'Copy code' }).click()
+    await page.getByRole('button', { name: 'Copied' }).waitFor()
+    const copied = await page.evaluate(() => navigator.clipboard.readText())
+    expect(copied.startsWith('<svg')).toBe(true)
+    expect(copied.startsWith(await code())).toBe(true) // the preview may be cut short; the copy is whole
+    expect(copied.endsWith('</svg>')).toBe(true)
+
+    const [fromDialog] = await Promise.all([page.waitForEvent('download'), page.getByRole('button', { name: 'Download', exact: true }).click()])
+    expect(fromDialog.suggestedFilename()).toBe('cartoon-boy-arms-crossed.svg')
+    expect(readFileSync(await fromDialog.path(), 'utf8')).toBe(copied)
+
+    // The one-click download in the toolbar uses the options just chosen.
+    await page.getByRole('button', { name: 'Close' }).click()
+    const [fromToolbar] = await Promise.all([page.waitForEvent('download'), page.getByRole('button', { name: 'Download SVG' }).click()])
+    expect(readFileSync(await fromToolbar.path(), 'utf8')).toBe(copied)
+
+    // Leave the defaults as they were.
+    await page.getByRole('button', { name: 'Export options' }).click()
+    await page.getByLabel('Readable').check()
+    await page.getByLabel('Decimal places').selectOption('2')
+    await page.getByRole('button', { name: 'Close' }).click()
+  }, TIMEOUT)
+
+  it('keeps results side by side and brings one back', async () => {
+    const rows = page.getByRole('list', { name: 'Kept results' }).getByRole('listitem')
+    const first = await shownSvg()
+    await page.getByRole('button', { name: 'Keep this result' }).click()
+    expect(await rows.count()).toBe(1)
+    // The same result cannot be kept twice.
+    expect(await page.getByRole('button', { name: 'This result is kept' }).isDisabled()).toBe(true)
+
+    await expectNewOutput(() => slider('Tolerance').fill('2.5'))
+    await page.getByRole('button', { name: 'Keep this result' }).click()
+    expect(await rows.count()).toBe(2)
+    const anchors = await rows.evaluateAll((items) => items.map((item) => Number(item.getAttribute('data-anchors'))))
+    expect(anchors[1]).toBeLessThan(anchors[0])
+    // Each kept result ends up with its own similarity figure.
+    const measured = () => rows.evaluateAll((items) => items.filter((item) => /^0\.\d{3}$/.test(item.getAttribute('data-similarity') ?? '')).length)
+    await expect.poll(measured, { timeout: 20_000 }).toBe(2)
+
+    // Bringing the first one back restores its picture and its settings, without tracing again.
+    await rows.nth(0).getByRole('button', { name: /^1\./ }).click()
+    await expect.poll(shownSvg, { timeout: 10_000 }).toBe(first)
+    expect(await slider('Tolerance').inputValue()).toBe('0.4')
+    expect(await rows.nth(0).getByRole('button', { name: /^1\./ }).getAttribute('aria-current')).toBe('true')
+
+    await rows.nth(1).getByRole('button', { name: /^Remove/ }).click()
+    expect(await rows.count()).toBe(1)
   }, TIMEOUT)
 
   it('stays responsive while tracing, and can cancel', async () => {

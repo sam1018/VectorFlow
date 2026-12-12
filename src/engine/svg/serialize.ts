@@ -22,13 +22,22 @@ export function serializeSvg(doc: VectorDocument, options: SerializeOptions = {}
   const visible = doc.shapes.filter((s) => s.visible)
 
   // Only gradients that a visible shape uses are written, renumbered densely.
+  // Gradients that come out identical at this precision share one definition.
   const gradientIds = new Map<number, string>()
+  const written = new Map<string, { id: string; ref: number }>()
   for (const shape of visible) {
     if (shape.fill.kind === 'gradient' && !gradientIds.has(shape.fill.ref)) {
-      if (!doc.gradients[shape.fill.ref]) {
+      const gradient = doc.gradients[shape.fill.ref]
+      if (!gradient) {
         throw new Error(`Shape ${shape.id} references missing gradient ${shape.fill.ref}`)
       }
-      gradientIds.set(shape.fill.ref, `g${gradientIds.size}`)
+      const body = gradientElement(gradient, '', n, pad, nl)
+      let entry = written.get(body)
+      if (!entry) {
+        entry = { id: `g${written.size}`, ref: shape.fill.ref }
+        written.set(body, entry)
+      }
+      gradientIds.set(shape.fill.ref, entry.id)
     }
   }
 
@@ -36,7 +45,7 @@ export function serializeSvg(doc: VectorDocument, options: SerializeOptions = {}
 
   if (gradientIds.size > 0) {
     out += `${pad(1)}<defs>${nl}`
-    for (const [ref, id] of gradientIds) {
+    for (const { id, ref } of written.values()) {
       out += gradientElement(doc.gradients[ref], id, n, pad, nl)
     }
     out += `${pad(1)}</defs>${nl}`

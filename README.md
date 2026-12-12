@@ -2,7 +2,7 @@
 
 An intelligent raster-to-vector reconstruction studio. VectorFlow aims to turn raster images (PNG, JPG, WebP) into clean, lightweight, editable SVG, by reconstructing the underlying shapes and gradients of an image instead of tracing its pixels.
 
-> **Status: milestones 0 to 3 of 6 complete.** The studio is usable: open an image, adjust the controls, compare the result with the original, inspect the paths in X-Ray, and download the SVG. Fuller export options, a quality report, and Auto mode are still to come.
+> **Status: milestones 0 to 4 of 6 complete.** The studio is usable: open an image, adjust the controls, compare the result with the original, inspect the paths in X-Ray, check the quality figures, keep results to compare, and export readable or minified SVG. Auto mode and performance hardening are still to come.
 
 ## Why
 

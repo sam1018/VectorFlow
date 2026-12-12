@@ -1,6 +1,7 @@
-import { useMemo, type ReactNode } from 'react'
+import { useEffect, useMemo, type ReactNode } from 'react'
 import { documentStats, serializeSvg, type Gradient, type RGBA, type Shape } from '../../engine'
-import { applyEdits, useStudio } from '../store'
+import { measureSimilarity } from '../quality'
+import { applyEdits, useStudio, type Snapshot } from '../store'
 
 /** The right panel: what was opened, what came out, and the shapes it is made of. */
 export function Inspector() {
@@ -13,8 +14,54 @@ export function Inspector() {
   const set = useStudio((s) => s.set)
   const editShape = useStudio((s) => s.editShape)
 
+  const similarity = useStudio((s) => s.similarity)
+  const measuring = useStudio((s) => s.measuring)
+  const snapshots = useStudio((s) => s.snapshots)
+  const keepSnapshot = useStudio((s) => s.keepSnapshot)
+  const restoreSnapshot = useStudio((s) => s.restoreSnapshot)
+  const removeSnapshot = useStudio((s) => s.removeSnapshot)
+
   const doc = useMemo(() => (result ? applyEdits(result.doc, edits, hideBackground) : null), [result, edits, hideBackground])
-  const stats = useMemo(() => (doc ? { ...documentStats(doc), bytes: new Blob([serializeSvg(doc)]).size } : null), [doc])
+  const svg = useMemo(() => (doc ? serializeSvg(doc) : null), [doc])
+  const stats = useMemo(() => (doc && svg ? { ...documentStats(doc), bytes: new Blob([svg]).size } : null), [doc, svg])
+
+  // Measure the shown vector against the source whenever either changes, after a short pause.
+  const image = source?.image
+  useEffect(() => {
+    if (!image || !svg) return
+    let current = true
+    // The old figure describes a different picture, so it goes at once.
+    set({ similarity: null, measuring: true })
+    const timer = setTimeout(() => {
+      measureSimilarity(image, svg)
+        .then((measured) => {
+          if (!current || !measured) return
+          // A snapshot kept before its measurement finished gets the figure now.
+          const state = useStudio.getState()
+          const snapshots = state.snapshots.map((snapshot) =>
+            snapshot.similarity === null &&
+            snapshot.result === state.result &&
+            snapshot.edits === state.edits &&
+            snapshot.hideBackground === state.hideBackground
+              ? { ...snapshot, similarity: measured }
+              : snapshot,
+          )
+          set({ similarity: measured, measuring: false, snapshots })
+        })
+        .catch(() => current && set({ similarity: null, measuring: false }))
+    }, 250)
+    return () => {
+      current = false
+      clearTimeout(timer)
+    }
+  }, [image, svg, set])
+
+  const typicalError = useMemo(() => {
+    if (!doc) return 0
+    const errors = doc.shapes.filter((shape) => shape.visible && shape.fitError.rms > 0).map((shape) => shape.fitError.rms)
+    return errors.length ? errors.reduce((sum, v) => sum + v, 0) / errors.length : 0
+  }, [doc])
+  const shownSnapshot = snapshots.find((s) => s.result === result && s.edits === edits && s.hideBackground === hideBackground)
 
   return (
     <aside className="scroll-thin flex w-64 shrink-0 flex-col overflow-y-auto border-l border-line bg-panel max-md:w-full max-md:overflow-visible max-md:border-l-0 max-md:border-t">
@@ -45,13 +92,62 @@ export function Inspector() {
             <Row label="Gradients" value={stats.gradients.toLocaleString()} />
             <Row label="Flat colours" value={stats.flatColors.toLocaleString()} />
             <Row label="SVG size" value={formatBytes(stats.bytes)} />
-            <Row label="Largest curve error" value={`${result.maxFitError.toFixed(2)} px`} />
             <Row label="Time" value={`${(elapsed / 1000).toFixed(2)} s`} />
           </Rows>
         ) : (
           <p className="text-muted">{source ? 'Tracing…' : 'Open an image to see its numbers.'}</p>
         )}
       </Section>
+
+      {doc && result && (
+        <Section title="Quality">
+          <Rows>
+            <Row label="Similarity" value={similarity ? similarity.ssim.toFixed(3) : measuring ? 'Measuring…' : 'Not measured'} />
+            <Row label="Colour difference" value={similarity ? similarity.meanDeltaE.toFixed(2) : '–'} />
+            <Row label="Pixels visibly off" value={similarity ? `${(similarity.fractionOver * 100).toFixed(1)}%` : '–'} />
+            <Row label="Largest curve error" value={`${result.maxFitError.toFixed(2)} px`} />
+            <Row label="Typical curve error" value={`${typicalError.toFixed(2)} px`} />
+          </Rows>
+          <p className="pt-2 text-muted">
+            Similarity runs from 0 to 1 and compares the vector, as this browser draws it, with the original at its own size. Colour
+            difference is an average; about 2 is just noticeable. A soft or noisy original lowers these even when the trace is good.
+          </p>
+        </Section>
+      )}
+
+      {doc && stats && (
+        <Section title="Snapshots">
+          <button
+            disabled={shownSnapshot !== undefined}
+            onClick={() => keepSnapshot({ anchors: stats.anchors, shapes: stats.shapes, bytes: stats.bytes })}
+            className="rounded border border-line px-2 py-1 hover:bg-raised disabled:text-muted disabled:hover:bg-transparent"
+          >
+            {shownSnapshot ? 'This result is kept' : 'Keep this result'}
+          </button>
+          {snapshots.length === 0 ? (
+            <p className="pt-2 text-muted">Keep a result, change the settings, and keep another to compare them. Fewer anchors is not always better.</p>
+          ) : (
+            <div className="num mt-2 grid grid-cols-3 gap-2 text-muted" aria-hidden="true">
+              <span>Anchors</span>
+              <span className="text-center">Similarity</span>
+              <span className="text-right">Size</span>
+            </div>
+          )}
+          {snapshots.length > 0 && (
+            <ul className="mt-1 flex flex-col gap-2" aria-label="Kept results">
+              {snapshots.map((snapshot) => (
+                <SnapshotRow
+                  key={snapshot.id}
+                  snapshot={snapshot}
+                  shown={snapshot === shownSnapshot}
+                  onRestore={() => restoreSnapshot(snapshot.id)}
+                  onRemove={() => removeSnapshot(snapshot.id)}
+                />
+              ))}
+            </ul>
+          )}
+        </Section>
+      )}
 
       {doc && (
         <section className="flex min-h-0 flex-1 flex-col border-b border-line last:border-b-0">
@@ -74,6 +170,27 @@ export function Inspector() {
         </section>
       )}
     </aside>
+  )
+}
+
+function SnapshotRow({ snapshot, shown, onRestore, onRemove }: { snapshot: Snapshot; shown: boolean; onRestore(): void; onRemove(): void }) {
+  return (
+    <li className={shown ? 'text-ink' : 'text-muted'} data-anchors={snapshot.anchors} data-similarity={snapshot.similarity?.ssim.toFixed(3) ?? ''}>
+      <div className="flex items-center gap-1">
+        <button onClick={onRestore} aria-current={shown} title="Show this result again" className="min-w-0 flex-1 truncate text-left hover:text-ink hover:underline">
+          {shown && <span className="mr-1.5 inline-block h-1.5 w-1.5 rounded-full bg-accent align-middle" />}
+          {snapshot.name}
+        </button>
+        <button onClick={onRemove} aria-label={`Remove ${snapshot.name}`} className="rounded px-1 hover:bg-raised hover:text-ink">
+          ×
+        </button>
+      </div>
+      <div className="num grid grid-cols-3 gap-2 pt-0.5">
+        <span>{snapshot.anchors.toLocaleString()}</span>
+        <span className="text-center">{snapshot.similarity ? snapshot.similarity.ssim.toFixed(3) : 'Measuring…'}</span>
+        <span className="text-right">{formatBytes(snapshot.bytes)}</span>
+      </div>
+    </li>
   )
 }
 

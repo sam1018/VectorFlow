@@ -65,6 +65,18 @@ export function buildShapeMap(doc: VectorDocument, image: RasterImage): ShapeMap
   return map
 }
 
+/**
+ * A shape map from a ready-made grid of shape numbers, measured against `image`.
+ * `roles[i]` is the role of shape `i`.
+ */
+export function shapeMapFromIds(ids: Int32Array, width: number, height: number, roles: ('artwork' | 'background')[], image: RasterImage): ShapeMap {
+  if (ids.length !== width * height) throw new Error('The grid does not match the given size')
+  const shapes: ShapeInfo[] = roles.map((role, index) => ({ index, source: index, role, area: 0, color: { r: 0, g: 0, b: 0, a: 1 }, bbox: [0, 0, 0, 0], label: [0, 0], neighbours: [] }))
+  const map = { width, height, ids, shapes }
+  measure(map, image)
+  return map
+}
+
 export interface SplitOptions {
   /** Shapes smaller than this are left whole. Default 120. */
   minArea?: number

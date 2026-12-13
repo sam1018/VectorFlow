@@ -15,6 +15,13 @@ export interface Analysis {
   mainColours: number
   /** Share of the image (0 to 1) covered by those colours. */
   mainColourCoverage: number
+  /**
+   * Share of the image (0 to 1) that is one of its two commonest colours or a
+   * blend of the two. Near 1 for anything drawn in one ink on one ground.
+   */
+  twoTone: number
+  /** Share of the image (0 to 1) that is a blend of those two colours and not close to either. High for scans and soft or very fine line work, low for crisp artwork. */
+  blended: number
   /** Pixel-to-pixel roughness within the artwork, in 8-bit levels (90th percentile, away from edges). Clean rendered artwork measures under 1. */
   noise: number
 }
@@ -134,7 +141,7 @@ export function analyzeImage(image: RasterImage): Analysis {
       keys.push(key)
     }
   }
-  if (total === 0) return { shading: 0, mainColours: 1, mainColourCoverage: 1, noise: 0 }
+  if (total === 0) return { shading: 0, mainColours: 1, mainColourCoverage: 1, twoTone: 1, blended: 0, noise: 0 }
 
   let mainColours = 0
   let covered = 0
@@ -156,7 +163,51 @@ export function analyzeImage(image: RasterImage): Analysis {
   const hasBackground = largest >= total * BACKGROUND_SHARE
   const within = roughness.filter((_, k) => !hasBackground || keys[roughnessAt[k]] !== largestKey).sort((p, q) => p - q)
   const noise = within.length ? within[Math.floor(within.length * 0.9)] : 0
-  return { shading: artwork > 0 ? Math.min(1, shaded / artwork) : 0, mainColours, mainColourCoverage: covered / total, noise }
+  // How much of the image lies on the line between its two commonest colours.
+  let secondKey = largestKey
+  let second = -1
+  for (const [key, count] of bins) {
+    if (key !== largestKey && count > second && binDistance(key, largestKey) > 0.25) {
+      second = count
+      secondKey = key
+    }
+  }
+  let onLine = 0
+  let between = 0
+  if (second > 0) {
+    const a = binColour(largestKey)
+    const b = binColour(secondKey)
+    const span2 = (a[0] - b[0]) ** 2 + (a[1] - b[1]) ** 2 + (a[2] - b[2]) ** 2
+    for (const [key, count] of bins) {
+      const c = binColour(key)
+      // Not clamped to the two colours: a pixel darker than the commonest dark tone is still on the line.
+      const t = ((c[0] - a[0]) * (b[0] - a[0]) + (c[1] - a[1]) * (b[1] - a[1]) + (c[2] - a[2]) * (b[2] - a[2])) / span2
+      const off = Math.hypot(c[0] - (a[0] + t * (b[0] - a[0])), c[1] - (a[1] + t * (b[1] - a[1])), c[2] - (a[2] + t * (b[2] - a[2])))
+      if (off > 0.1) continue
+      onLine += count
+      if (t > 0.2 && t < 0.8) between += count
+    }
+  }
+  return {
+    shading: artwork > 0 ? Math.min(1, shaded / artwork) : 0,
+    mainColours,
+    mainColourCoverage: covered / total,
+    twoTone: onLine / total,
+    blended: between / total,
+    noise,
+  }
+}
+
+/** Centre of a 4-bit-per-channel colour bin, channels 0 to 1. The transparent bin reads as white. */
+function binColour(key: number): [number, number, number] {
+  if (key < 0) return [1, 1, 1]
+  return [(((key >> 8) << 4) + 8) / 255, ((((key >> 4) & 15) << 4) + 8) / 255, (((key & 15) << 4) + 8) / 255]
+}
+
+function binDistance(a: number, b: number): number {
+  const p = binColour(a)
+  const q = binColour(b)
+  return Math.hypot(p[0] - q[0], p[1] - q[1], p[2] - q[2])
 }
 
 /** Chooses a preset and settings for an image, and says why. */
@@ -166,7 +217,15 @@ export function recommend(image: RasterImage): Recommendation {
   const reasons: string[] = []
   let presetId: string
 
-  if (analysis.shading >= 0.08) {
+  // A two-colour gradient is also two colours with everything in between, but it is nearly all smooth shading.
+  if (analysis.twoTone >= 0.95 && analysis.blended >= 0.03 && analysis.shading < 0.5) {
+    // One ink on one ground, with much of the image in between the two: soft edges
+    // and fine lines, as in a scan. Crisp two-colour artwork has almost nothing in between.
+    presetId = 'ink-drawing'
+    reasons.push(
+      `The image is two colours, and ${percent(analysis.blended)} of it is soft edges and fine lines between them, so it is traced as an ink drawing.`,
+    )
+  } else if (analysis.shading >= 0.08) {
     presetId = 'smooth-gradient'
     reasons.push(`${percent(analysis.shading)} of the artwork is smooth shading, so gradients are fitted generously.`)
   } else if (analysis.mainColours <= 12 && analysis.mainColourCoverage >= 0.9 && analysis.shading < 0.02) {

@@ -2,10 +2,11 @@ import { existsSync, readdirSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 import { vectorize as vtracerVectorize } from '@neplex/vectorizer'
 import sharp from 'sharp'
-import { compareImages, recommend, serializeSvg, vectorize, type Params, type RasterImage } from '../../src/engine'
+import { compareImages, PRESETS, recommend, serializeSvg, vectorize, type Params, type RasterImage } from '../../src/engine'
 import { renderSvg } from './render'
 import { svgStats } from './svgStats'
 
+const MAX_PIXELS = 4_000_000
 const DATA_DIR = fileURLToPath(new URL('../../data/', import.meta.url))
 
 interface Contender {
@@ -21,6 +22,7 @@ const engine = (name: string, params: Partial<Params>): Contender => ({
 const CONTENDERS: Contender[] = [
   engine('VectorFlow', {}),
   { name: 'VectorFlow (Auto)', run: async (image) => serializeSvg(vectorize(image, recommend(image).params).doc) },
+  engine('VectorFlow (Line art)', PRESETS.find((p) => p.id === 'line-art')!.params),
   { name: 'VTracer (default)', run: async (_image, png) => vtracerVectorize(png) },
 ]
 
@@ -43,9 +45,13 @@ export async function realWorldReport(): Promise<string> {
   let md = `\n## Real-world images\n\nImages from \`data/\` (and \`data/local/\`, which is not in the repository), at their own resolution. No targets apply; similarity is against the source image.\n\n`
   md += `| Image | Size | Tracer | SSIM | Mean ΔE | Visibly different | Shapes | Anchors | Bytes | ms |\n|---|---|---|---|---|---|---|---|---|---|\n`
   for (const file of files) {
-    const { data, info } = await sharp(DATA_DIR + file).ensureAlpha().raw().toBuffer({ resolveWithObject: true })
+    // Like the app, trace very large images at about 4 megapixels.
+    const meta = await sharp(DATA_DIR + file).metadata()
+    const scale = Math.min(1, Math.sqrt(MAX_PIXELS / (meta.width * meta.height)))
+    const sized = () => sharp(DATA_DIR + file).resize(Math.round(meta.width * scale))
+    const { data, info } = await sized().ensureAlpha().raw().toBuffer({ resolveWithObject: true })
     const image: RasterImage = { width: info.width, height: info.height, data: new Uint8ClampedArray(data) }
-    const png = await sharp(DATA_DIR + file).png().toBuffer()
+    const png = await sized().png().toBuffer()
     for (const contender of CONTENDERS) {
       try {
         const started = performance.now()

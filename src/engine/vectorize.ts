@@ -6,6 +6,7 @@ import { denoise } from './stages/denoise'
 import { fitEdge } from './stages/fitEdge'
 import { fitFills } from './stages/fills'
 import { limitPalette } from './stages/palette'
+import { posterize } from './stages/posterize'
 import { placeJunctions } from './stages/junctions'
 import { buildPlanarMap } from './stages/planarMap'
 import { sampleEdge } from './stages/samples'
@@ -58,7 +59,11 @@ export function vectorize(
   image = denoise(source, p.denoise)
   lap('denoise')
   onStage?.('segment')
-  const seg = segment(image, p)
+  // With gradients off and a colour limit set, the image is to be so many solid
+  // colours and nothing else. Then each pixel is simply given to its nearest colour,
+  // which keeps fine lines and gaps that the search for uniform areas would blur.
+  const solid = p.gradientSensitivity <= 0 && p.colors > 0
+  const seg = solid ? posterize(image, p) : segment(image, p)
   lap('segment')
   onStage?.('fills')
   // Fills come before edges: locating an edge means reading boundary pixels as
@@ -71,7 +76,7 @@ export function vectorize(
     if (changed.size === 0) break
     fills = fitFills(image, seg, p, fills, changed)
   }
-  if (p.colors > 0) fills = limitPalette(seg, fills, Math.round(p.colors))
+  if (p.colors > 0 && !solid) fills = limitPalette(seg, fills, Math.round(p.colors))
   // Thin even lines leave the region map here and come back as strokes on top.
   const lines = extractStrokes(image, seg, fills, p)
   fills = lines.fills

@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
-import { serializeSvg, type RasterImage, type VectorDocument } from '../../engine'
-import { applyEdits, useStudio } from '../store'
+import type { RasterImage, VectorDocument } from '../../engine'
+import { useShownDocument, useShownSvg } from '../shown'
+import { useStudio } from '../store'
 import { fitToView, pane, zoomBy } from '../view'
 
 /**
@@ -9,9 +10,6 @@ import { fitToView, pane, zoomBy } from '../view'
  */
 export function Canvas({ onChoose }: { onChoose(): void }) {
   const source = useStudio((s) => s.source)
-  const result = useStudio((s) => s.result)
-  const edits = useStudio((s) => s.edits)
-  const hideBackground = useStudio((s) => s.hideBackground)
   const mode = useStudio((s) => s.mode)
   const split = useStudio((s) => s.split)
   const onionOpacity = useStudio((s) => s.onionOpacity)
@@ -80,18 +78,19 @@ export function Canvas({ onChoose }: { onChoose(): void }) {
     drag.current = null
   }
 
-  const doc = useMemo(() => (result ? applyEdits(result.doc, edits, hideBackground) : null), [result, edits, hideBackground])
+  const doc = useShownDocument()
+  const svg = useShownSvg()
   // The vector is shown as the very SVG that would be downloaded, so what is seen is what is exported.
   const [svgUrl, setSvgUrl] = useState<string | null>(null)
   useEffect(() => {
-    if (!doc) {
+    if (!svg) {
       setSvgUrl(null)
       return
     }
-    const url = URL.createObjectURL(new Blob([serializeSvg(doc)], { type: 'image/svg+xml' }))
+    const url = URL.createObjectURL(new Blob([svg], { type: 'image/svg+xml' }))
     setSvgUrl(url)
     return () => URL.revokeObjectURL(url)
-  }, [doc])
+  }, [svg])
 
   if (!source) {
     return (

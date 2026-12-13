@@ -29,9 +29,12 @@ export interface Params {
    */
   seamGuard: number
   /**
-   * Maximum number of distinct flat colours. Regions are recoloured to the nearest
-   * of that many, and neighbours that end up alike are merged. Gradients are not
-   * affected. 0 is no limit.
+   * Maximum number of distinct flat colours. 0 is no limit.
+   *
+   * With gradients on, regions are recoloured to the nearest of that many and
+   * neighbours that end up alike are merged; gradients are not affected. With
+   * gradients off, the image is taken to be exactly that many solid colours and
+   * every pixel is given to the nearest, which suits ink drawings and scans.
    */
   colors: number
   /**

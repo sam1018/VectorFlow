@@ -417,6 +417,20 @@ describe('studio', () => {
     expect(await stat('Strokes')).toBe(4)
   }, TIMEOUT)
 
+  it('recognizes a scanned ink drawing and traces it as two solid colours', async () => {
+    const scan = join(scratch, 'rose.png')
+    await sharp('data/rose-ink-drawing.png').resize(600).png().toFile(scan)
+    await page.getByLabel('Preset').selectOption('auto')
+    await page.getByRole('status').getByText(/Traced in/).waitFor({ timeout: 30_000 })
+    await open(scan)
+    await expect.poll(() => page.getByTestId('preset-summary').innerText(), { timeout: 20_000 }).toContain('Chose Ink drawing.')
+    expect(await stat('Flat colours')).toBe(2)
+    expect(await stat('Gradients')).toBe(0)
+    // The paper's texture is gone and the ink is dark: only two fills appear in the output.
+    const fills = new Set((await shownSvg()).match(/fill="#[0-9a-f]{6}"/g))
+    expect(fills.size).toBe(2)
+  }, TIMEOUT)
+
   it('lists only the front shapes of a very complex trace, and stays usable', async () => {
     // A busy, photo-like texture: thousands of shapes.
     const size = 640

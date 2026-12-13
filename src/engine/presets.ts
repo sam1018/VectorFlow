@@ -39,6 +39,11 @@ export const PRESETS: Preset[] = [
     strokeWidth: 8,
     detail: 8,
   }),
+  preset('ink-drawing', 'Ink drawing', 'Scanned pen and ink. Two solid colours, keeping fine hatching and the gaps in it.', {
+    gradientSensitivity: 0,
+    colors: 2,
+    detail: 6,
+  }),
   preset('smooth-gradient', 'Smooth gradient art', 'Shaded artwork. Accepts rougher gradients and more colour stops.', {
     gradientSensitivity: 10,
     gradientComplexity: 8,

@@ -37,6 +37,12 @@ Add one row per image so its origin and licence are on record.
 | File | Description | Author or source | Licence |
 |---|---|---|---|
 | `cartoon-boy-arms-crossed.jpg` | Cartoon boy with crossed arms on white; outlined flat colours with soft shading, 1200×896 JPEG | Sarah Saiyara | © Sarah Saiyara, all rights reserved. Included with permission for testing only. |
+| `acropolis-line-drawing.png` | Line drawing of the Acropolis made by edge detection; dense, broken, noisy lines, 1070×434 PNG | D A R C 12345, via [Wikimedia Commons](https://commons.wikimedia.org/wiki/File:Line_drawing_of_the_Acropolis_in_Athens_Greece.png) | CC0 |
+| `cartoon-cloud.svg`, `cartoon-cloud.png` | Outlined cartoon cloud with soft shading; the PNG is the SVG rendered 1024 px wide | jean victor balin (Openclipart), via [Wikimedia Commons](https://commons.wikimedia.org/wiki/File:Cartoon_cloud.svg) | CC0 |
+| `chibi-girl.svg`, `chibi-girl.png` | Cartoon character with dark outlines, flat colours and gradients; the PNG is the SVG rendered 1024 px wide | dcatcherex (Openclipart), via [Wikimedia Commons](https://commons.wikimedia.org/wiki/File:Cute_girl.svg) | CC0 |
+| `kawaii-robot.svg`, `kawaii-robot.png` | Simple flat robot on a transparent background; the PNG is the SVG rendered 1024 px wide | Mvolz, via [Wikimedia Commons](https://commons.wikimedia.org/wiki/File:Kawaii_robot_power_clipart.svg) | CC0 |
+| `rose-ink-drawing.png` | Scanned pen-and-ink rose with hatching, on paper with visible texture, 1156×1787 PNG | Pearson Scott Foresman, via [Wikimedia Commons](https://commons.wikimedia.org/wiki/File:Rose_(line_art)_(PSF_R-780014_(cropped)).png) | Public domain |
+| `tarantula-ink-drawing.png` | Scanned pen-and-ink tarantula with very dense hatching, 1575×1801 PNG | Pearson Scott Foresman, via [Wikimedia Commons](https://commons.wikimedia.org/wiki/File:Tarantula_(line_art)_(PSF-T930005_(cropped)).png) | Public domain |
 
 ## Images that cannot be published
 

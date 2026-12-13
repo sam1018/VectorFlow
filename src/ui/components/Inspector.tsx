@@ -1,7 +1,8 @@
 import { useEffect, useMemo, type ReactNode } from 'react'
-import { documentStats, serializeSvg, type Gradient, type RGBA, type Shape } from '../../engine'
+import { documentStats, type Gradient, type RGBA, type Shape } from '../../engine'
 import { measureSimilarity } from '../quality'
-import { applyEdits, useStudio, type Snapshot } from '../store'
+import { useShownDocument, useShownSvg } from '../shown'
+import { useStudio, type Snapshot } from '../store'
 
 /** A very complex trace has thousands of shapes; listing them all would stall the page. */
 const MAX_LISTED = 400
@@ -24,8 +25,8 @@ export function Inspector() {
   const restoreSnapshot = useStudio((s) => s.restoreSnapshot)
   const removeSnapshot = useStudio((s) => s.removeSnapshot)
 
-  const doc = useMemo(() => (result ? applyEdits(result.doc, edits, hideBackground) : null), [result, edits, hideBackground])
-  const svg = useMemo(() => (doc ? serializeSvg(doc) : null), [doc])
+  const doc = useShownDocument()
+  const svg = useShownSvg()
   const stats = useMemo(() => (doc && svg ? { ...documentStats(doc), bytes: new Blob([svg]).size } : null), [doc, svg])
 
   // Measure the shown vector against the source whenever either changes, after a short pause.
@@ -113,8 +114,9 @@ export function Inspector() {
             <Row label="Typical curve error" value={`${typicalError.toFixed(2)} px`} />
           </Rows>
           <p className="pt-2 text-muted">
-            Similarity runs from 0 to 1 and compares the vector, as this browser draws it, with the original at its own size. Colour
-            difference is an average; about 2 is just noticeable. A soft or noisy original lowers these even when the trace is good.
+            Similarity runs from 0 to 1 and compares the vector, as this browser draws it, with the original, at up to one megapixel.
+            Colour difference is an average; about 2 is just noticeable. A soft, noisy or scanned original lowers these even when the
+            trace is good.
           </p>
         </Section>
       )}

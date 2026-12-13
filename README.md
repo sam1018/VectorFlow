@@ -26,7 +26,7 @@ All five stages exist in the engine.
 
 ## Features
 
-- Auto mode that measures the image and chooses settings, plus presets for flat logos, minimal icons, line art, gradient art and detailed illustrations.
+- Auto mode that measures the image and chooses settings, plus presets for flat logos, minimal icons, line art, ink drawings, gradient art and detailed illustrations.
 - Controls for detail, region merging, colour limit, curve tolerance, corner threshold, gradient sensitivity and stops, noise reduction and seam guard.
 - Comparison workspace: side by side, before/after slider, and onion-skin overlay, under one shared zoom and pan.
 - X-Ray mode showing the actual paths, anchor points and control handles of the generated SVG.

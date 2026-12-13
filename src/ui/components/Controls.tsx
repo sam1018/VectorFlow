@@ -87,7 +87,7 @@ export function Controls() {
         <Toggle label="Limit colours" checked={limited} onChange={(on) => setParam('colors', on ? 8 : 0)} />
         <Slider
           label="Colours"
-          hint="Most flat colours allowed. Gradients are not affected."
+          hint="Most flat colours allowed. With gradients on, they are not affected. With gradients off, every pixel goes to the nearest of this many colours, which suits ink drawings and scans."
           value={limited ? params.colors : 8}
           min={2}
           max={32}

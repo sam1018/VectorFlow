@@ -596,3 +596,63 @@ The sketch is a new ground-truth drawing in `tests/corpus/line-art/`: an X, a T,
 - *Very thin lines keep a diluted colour and a slightly generous width.* At about 1.3 px the width found is roughly a tenth over, with a paler colour, so the amount of ink is about right.
 - *Auto mode does not choose Line art.* It has no measure of how much of an image is thin lines.
 - *Fills under a stroke are not simplified.* Where a line separated two colours, the boundary between them now runs beneath the stroke and is traced like any other, without using the freedom the stroke's cover gives it.
+
+### After v1: test images found online
+
+Seven images from Wikimedia Commons were added, all CC0 or public domain. Six are in `data/` with sources in `data/README.md`. The seventh, kitefoiling-line-art, is kept in the git-ignored `data/local/` because the drawing includes an organisation's logo. Three are vector originals (their SVGs are kept beside a 1024 px render), two are scanned pen-and-ink drawings, one is a clean technical line drawing, and one is an edge-detected photograph. Images over 4 megapixels are traced at that size, as in the app.
+
+| Image | Kind | VectorFlow SSIM | Anchors | VTracer SSIM | Anchors |
+|---|---|---|---|---|---|
+| kawaii-robot | flat vector render | 0.996 | 125 | 0.984 | 440 |
+| cartoon-cloud | outlined vector render | 0.996 | 95 | 0.973 | 302 |
+| chibi-girl | outlined cartoon with gradients | 0.981 | 2,559 | 0.950 | 8,568 |
+| kitefoiling-line-art | clean line drawing | 0.995 | 2,329 | 0.934 | 17,940 |
+| rose-ink-drawing | scanned ink, hatching | 0.770 | 35,609 | 0.790 | 168,468 |
+| tarantula-ink-drawing | scanned ink, dense hatching | 0.578 | 58,315 | 0.725 | 367,266 |
+| acropolis-line-drawing | edge-detected photo | 0.685 | 21,496 | 0.574 | 47,906 |
+
+What these show:
+
+- **Clean artwork, vector or drawn:** VectorFlow is more faithful than VTracer with a quarter to an eighth of the anchors. This matches the earlier four images.
+- **Scanned ink drawings:** neither tracer does well, and VTracer is the more faithful of the two. Paper texture and dense hatching produce thousands of shapes and similarity far below anything else in the set. This is a real weakness, and it is the first found by images the thresholds were not tuned on. The tarantula also takes 6.9 s at default settings.
+- **Line art preset on a real line drawing:** on kitefoiling it cuts shapes from 129 to 52 and anchors from 2,329 to 1,566, with the whole mesh as strokes, but similarity drops from 0.995 to 0.980. A connected network of lines becomes one stroke with one width, and this drawing has heavier outer lines and lighter inner ones.
+- **Line art preset on other artwork:** worse than the default wherever tried. On the outlined cloud it gives 526 anchors against 95.
+
+### After v1: scanned ink drawings
+
+The two scanned pen-and-ink drawings were the engine's worst results. Looking at the output showed why: the drawings are two colours, ink and paper, but dense hatching came out as patches of muddy grey. The general segmentation looks for areas of uniform colour and treats the rest as blends between them. A scan of fine hatching has almost no uniform areas, since lines and the gaps between them are each a few soft pixels wide, so thin black lines and thin white gaps were averaged together.
+
+**Solid-colour segmentation** (`stages/posterize.ts`). When gradients are off and a colour limit is set, the image is taken to be exactly that many solid colours, and every pixel is given to the nearest one. For a blend of two colours that is the one covering more than half the pixel, so boundaries still fall within half a pixel of the true edges, and the existing sub-pixel edge location then refines them.
+
+- *Finding the colours.* Pixels are clustered, and each colour is then taken from the half of its cluster furthest from the other colours. A cluster's plain mean is dragged toward its neighbours by the blended pixels along every edge: ink came out dark grey and paper off-white.
+- *Two colours.* A pixel that is not clearly paper is compared with the average of its neighbourhood, not with a fixed midpoint. Where hatching is so fine and soft that no pixel reaches ink or paper, a line is still darker than its surroundings and a gap lighter.
+- *Specks* below the Detail threshold take the colour around them, which removes paper dirt.
+- *Fine hatching and edge location.* Where both sides of an edge are only a pixel or two thick, nothing within reach measures that edge alone, so the pixel boundary is kept as it is.
+
+This is the same "Limit colours" control as before; with gradients on it still works on regions and leaves gradients alone. A new **Ink drawing** preset sets two colours with gradients off.
+
+**Auto.** An image is treated as an ink drawing when at least 95% of it lies on the line between its two commonest colours and at least 3% is in between them, not close to either: soft edges and fine lines. Crisp two-colour artwork has almost nothing in between, and a two-colour gradient is excluded by being nearly all smooth shading.
+
+**Results**, Auto against the previous default and VTracer:
+
+| Image | | Shapes | Anchors | SSIM | Time |
+|---|---|---|---|---|---|
+| rose-ink-drawing | before | 2,197 | 35,612 | 0.770 | 4.9 s |
+| | now (Auto: Ink drawing) | 610 | 10,244 | 0.782 | 2.5 s |
+| | VTracer | 12,697 | 168,468 | 0.790 | |
+| tarantula-ink-drawing | before | 3,283 | 58,313 | 0.578 | 11.4 s |
+| | now (Auto: Ink drawing) | 1,086 | 17,333 | 0.656 | 1.9 s |
+| | VTracer | 24,815 | 367,266 | 0.725 | |
+
+By eye the change is far larger than these similarity figures suggest: crisp black ink on clean paper, with hatching and the gaps in it intact, where before there were grey patches. The figures barely move because both drawings are scanned on textured paper. SSIM and the pixel-difference count reward reproducing that texture, which VTracer does with tens of thousands of shapes and which a clean vector should leave out. **For scans, the similarity figures in this document and in the app's Quality panel are not a measure of quality.** No better measure has been built.
+
+**Verification.** Eight engine tests on synthetic scanned hatching (dark lines and light gaps a few pixels wide, blurred, on noisy paper): every line and gap kept, including a case blurred until no pixel is pure ink or paper; ink and paper colours recovered; specks dropped; the requested number of colours produced; Auto recognizing it and not mistaking crisp artwork or a two-colour gradient for it. One browser test opens the rose and checks Auto's choice and the two fills.
+
+**Limits.**
+
+- *Two real scans is the whole evidence*, and both are black ink on white paper.
+- *The synthetic test did not show the general method failing.* On blurred synthetic hatching the general segmentation also keeps every line; only the real scans, with paper texture and uneven ink, defeat it. So the tests confirm the new path works, not that it was needed.
+- *The edge-detected Acropolis image is not helped.* Its pixels are pure black and white with nothing in between, so Auto does not see a scan; traced as an ink drawing by hand it scores 0.719 against 0.654, with more anchors.
+- *Coloured or toned paper, several inks, or pencil shading* are untested and probably handled poorly by a two-colour assumption.
+
+**Also fixed here.** The app wrote out the SVG text twice per result, once for the canvas and once for the inspector. On a large trace this occasionally stalled the page for just over a quarter of a second, which the responsiveness test caught. It is now written once and shared. Test files also run one at a time, so that the responsiveness check is not skewed by other tests using the processor. The other cost was the quality measurement, which drew the whole SVG at the image's full size on the main thread. For images over one megapixel it now compares at about one megapixel, so the Quality panel's figures for large images are measured at reduced size, not at the source's own size as milestone 4 describes.

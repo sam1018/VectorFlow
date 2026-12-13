@@ -99,6 +99,10 @@ export function sampleEdge(
     // read here, so the single-edge estimate below would mix them up. Instead take
     // the thin region's whole cross-section: the coverage it has in each pixel sums
     // to its width, and their centroid is its centre.
+    // Thin on both sides, as in fine hatching: every pixel within reach belongs to some
+    // other line or gap, so nothing here measures this edge. The pixel boundary, which
+    // is within half a pixel of it, is the best estimate available.
+    if (after <= REACH && before <= REACH) return 0
     if (after <= REACH && before > REACH) return thinEdge(at, one, two, after)
     if (before <= REACH && after > REACH) return -thinEdge((k) => at(-k), two, one, before)
 

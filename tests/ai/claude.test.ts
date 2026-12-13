@@ -6,7 +6,7 @@ import { costOf, DEFAULT_MODEL, MODELS } from '../../src/ai/models'
 import type { Picture, Question } from '../../src/engine'
 
 const picture = (kind: Picture['kind']): Picture => ({ kind, width: 2, height: 1, data: new Uint8ClampedArray(8) })
-const question: Question = { step: 'scene', system: 'Be exact.', pictures: [picture('source'), picture('map')], text: 'Describe it.' }
+const question: Question = { step: 'scene', key: 'scene', system: 'Be exact.', pictures: [picture('source'), picture('map')], text: 'Describe it.' }
 
 /** A stand-in client that records what it was sent and replies as told. */
 function fake(reply: Partial<Anthropic.Message> | Error) {

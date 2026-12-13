@@ -63,6 +63,8 @@ interface Layer {
 }
 
 const MOVES: [number, number][] = [[1, 0], [-1, 0], [0, 1], [0, -1]]
+/** Paths with more curves than this are fitted lightly and not simplified. */
+const HEAVY_PATH = 250
 
 export function fitToPicture(source: RebuildDocument, image: RasterImage, options: FitOptions = {}): { doc: RebuildDocument; report: FitReport } {
   const scale = options.supersample ?? 2
@@ -270,10 +272,18 @@ export function fitToPicture(source: RebuildDocument, image: RasterImage, option
 
     redraw()
     const start = whole()
-    polish([2, 1, 0.5])
-    polish([1, 0.5, 0.25])
+    // A path of hundreds of curves (a whole drawing's outlines as one element) would take
+    // minutes to treat like the rest: every trial re-draws all of it. It gets one light pass.
+    const curves = subpaths.reduce((sum, sp) => sum + sp.segs.length, 0)
+    const heavy = curves > HEAVY_PATH
+    if (heavy) {
+      polish([1, 0.5])
+    } else {
+      polish([2, 1, 0.5])
+      polish([1, 0.5, 0.25])
+    }
 
-    if (options.simplify !== false) {
+    if (options.simplify !== false && !heavy) {
       subpaths.forEach((sp, s) => {
         const open = sp.closed === false
         let k = 0

@@ -13,6 +13,8 @@ export type ToRebuildWorker = {
   access: { via: 'local' } | { via: 'key'; apiKey: string }
   model: string
   review: boolean
+  /** How many times to describe and build; the closest to the picture is kept. */
+  attempts: number
 }
 
 /** `RebuildResult` holds a Map, which crosses to the page as a plain list. */

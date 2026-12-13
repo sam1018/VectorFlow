@@ -3,6 +3,7 @@ import { looksLikeKey } from '../../ai/key'
 import { costOf, MODELS } from '../../ai/models'
 import type { RebuildStep } from '../../engine'
 import { claudeAccess, REBUILD_STEP_LABELS, showingRebuild, useStudio } from '../store'
+import { downloadText } from './ExportDialog'
 
 const STEPS: RebuildStep[] = ['shapes', 'scene', 'lines', 'forms', 'build', 'fit', 'review', 'apply']
 
@@ -14,6 +15,8 @@ export function RebuildPanel() {
   const rebuild = useStudio((s) => s.rebuild)
   const model = useStudio((s) => s.rebuildModel)
   const review = useStudio((s) => s.rebuildReview)
+  const attempts = useStudio((s) => s.rebuildAttempts)
+  const sourceName = useStudio((s) => s.source?.name ?? 'image')
   const shown = useStudio(showingRebuild)
   const stale = useStudio((s) => s.rebuild.result !== null && s.result !== s.rebuild.result)
   const set = useStudio((s) => s.set)
@@ -61,6 +64,11 @@ export function RebuildPanel() {
           <input type="checkbox" checked={review} disabled={running} onChange={(event) => set({ rebuildReview: event.target.checked })} />
           Have Claude review the result and fix what it finds
         </label>
+        <label className="flex items-center gap-2">
+          <input type="checkbox" checked={attempts > 1} disabled={running} onChange={(event) => set({ rebuildAttempts: event.target.checked ? 2 : 1 })} />
+          Try twice and keep the closer drawing (about twice as long)
+        </label>
+        <p className="text-muted">Claude describes the same picture differently each time, and some descriptions build better than others.</p>
       </Section>
 
       <Section title="Run">
@@ -139,6 +147,7 @@ export function RebuildPanel() {
               </ul>
             </div>
           )}
+          <p className="num text-muted">Differs from the picture by {rebuild.outcome.difference.toFixed(2)} of 255 on average.</p>
           {rebuild.outcome.notes.length > 0 && (
             <details>
               <summary className="cursor-pointer text-muted">What the builder decided ({rebuild.outcome.notes.length})</summary>
@@ -149,6 +158,16 @@ export function RebuildPanel() {
               </ul>
             </details>
           )}
+          <button
+            onClick={() => {
+              const { doc: _doc, forms, ...rest } = rebuild.outcome!
+              downloadText(JSON.stringify({ image: sourceName, model: rebuild.model, via: rebuild.via, ...rest, forms }, null, 1), `${sourceName.replace(/\.[^.]+$/, '')}-rebuild-run.json`)
+            }}
+            title="Claude's answers and the builder's notes for this run, for working out what went wrong"
+            className="self-start rounded border border-line px-2 py-1 hover:bg-raised"
+          >
+            Save run details
+          </button>
         </Section>
       )}
     </aside>

@@ -11,6 +11,7 @@ export interface RebuildRequest {
   access: ClaudeAccess
   model: string
   review: boolean
+  attempts: number
   onStep: (step: RebuildStep) => void
   onUsage: (usage: Usage) => void
 }
@@ -58,8 +59,8 @@ export class Rebuilder {
         finish()
         reject(new Error(event.message || 'The rebuild stopped unexpectedly.'))
       }
-      const { image, traced, access, model, review } = request
-      const message: ToRebuildWorker = { type: 'run', jobId, width: image.width, height: image.height, data: image.data, traced, access, model, review }
+      const { image, traced, access, model, review, attempts } = request
+      const message: ToRebuildWorker = { type: 'run', jobId, width: image.width, height: image.height, data: image.data, traced, access, model, review, attempts }
       worker.postMessage(message)
     })
   }

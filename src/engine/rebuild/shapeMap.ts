@@ -183,7 +183,85 @@ export function splitAtNecks(map: ShapeMap, image: RasterImage, options: SplitOp
       }
     }
   }
+  added += splitNetworks(map, maxArea, minPiece)
   if (added) measure(map, image)
+  return added
+}
+
+/**
+ * Cuts the solid areas out of a large shape that is mostly lines. Where a drawing's
+ * outlines are the same colour as some of its fills (black outlines, black trousers),
+ * the trace returns them as one shape: a web of lines with solid areas hanging off
+ * it. Opening the shape by a radius well under its thickest part removes the lines;
+ * if that is a real share of the shape, each solid area left becomes a shape of its
+ * own and the web of lines keeps the original number.
+ */
+function splitNetworks(map: ShapeMap, minArea: number, minPiece: number): number {
+  const W = map.width
+  let added = 0
+  for (const shape of map.shapes.slice()) {
+    if (shape.role !== 'artwork' || shape.area <= minArea) continue
+    const [bx0, by0, bx1, by1] = shape.bbox
+    const w = bx1 - bx0 + 3
+    const h = by1 - by0 + 3
+    const grid = { width: w, height: h }
+    const m = new Uint8Array(w * h)
+    for (let y = by0; y <= by1; y++) {
+      for (let x = bx0; x <= bx1; x++) if (map.ids[y * W + x] === shape.index) m[(y - by0 + 1) * w + x - bx0 + 1] = 1
+    }
+    const depth = distance(m, grid)
+    let deepest = 0
+    for (let p = 0; p < m.length; p++) deepest = Math.max(deepest, depth[p])
+    // Open by a radius well under the thickest part. A solid fill loses little; a web of
+    // lines with areas on it loses the lines.
+    const radius = Math.min(Math.max(8, 0.012 * Math.hypot(map.width, map.height)), Math.max(2.5, 0.12 * deepest))
+    const core = new Uint8Array(m.length)
+    const notCore = new Uint8Array(m.length)
+    for (let p = 0; p < m.length; p++) {
+      core[p] = m[p] && depth[p] > radius ? 1 : 0
+      notCore[p] = core[p] ? 0 : 1
+    }
+    const fromCore = distance(notCore, grid, false)
+    // Each solid area, grown back to its edge, becomes a shape of its own.
+    const piece = new Int32Array(m.length).fill(-1)
+    const sizes: number[] = []
+    for (let start = 0; start < m.length; start++) {
+      if (!m[start] || piece[start] >= 0 || fromCore[start] > radius + 0.5) continue
+      const id = sizes.length
+      const queue = [start]
+      piece[start] = id
+      let size = 0
+      while (queue.length) {
+        const p = queue.pop()!
+        size++
+        const x = p % w
+        for (const q of [x > 0 ? p - 1 : -1, x < w - 1 ? p + 1 : -1, p - w, p + w]) {
+          if (q < 0 || q >= m.length || piece[q] >= 0 || !m[q] || fromCore[q] > radius + 0.5) continue
+          piece[q] = id
+          queue.push(q)
+        }
+      }
+      sizes.push(size)
+    }
+    let opened = 0
+    for (let p = 0; p < m.length; p++) if (piece[p] >= 0) opened++
+    const lines = 1 - opened / shape.area
+    // Only a shape that is lines to a real extent, and not lines alone, is a web with areas on it.
+    if (lines < 0.15 || opened === 0) continue
+    // Small thickenings (a corner, a line end) are not areas.
+    const least = Math.max(minPiece * 4, Math.PI * radius * radius * 3)
+    for (let id = 0; id < sizes.length; id++) {
+      if (sizes[id] < least) continue
+      const index = map.shapes.length
+      map.shapes.push({ ...shape, index, splitFrom: shape.index, neighbours: [] })
+      added++
+      for (let p = 0; p < m.length; p++) {
+        if (piece[p] !== id) continue
+        const x = p % w
+        map.ids[(by0 + (p - x) / w - 1) * W + bx0 + x - 1] = index
+      }
+    }
+  }
   return added
 }
 

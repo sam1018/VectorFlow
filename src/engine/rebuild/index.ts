@@ -6,5 +6,6 @@ export { extractJson, parseFixes, parseForms, parseLines, parseScene, type Fix, 
 export { describeShapes, type DescribeOptions, type Description, type Picture } from './describe'
 export { formsPrompt, linesPrompt, reviewPrompt, scenePrompt, systemPrompt } from './prompts'
 export { buildRebuild, type BuildInput, type BuildResult } from './build'
-export { elementListing, rebuild, renderRebuild, reviewPictures, type Ask, type Question, type RebuildOptions, type RebuildResult, type RebuildStep } from './pipeline'
+export { elementListing, pictureDifference, rebuild, renderRebuild, reviewPictures, type Ask, type Question, type RebuildOptions, type RebuildResult, type RebuildStep, type Reply } from './pipeline'
+export { checkScene, type SceneCheck } from './check'
 export { applyElementEdits, toVectorDocument, type ElementEdits } from './convert'

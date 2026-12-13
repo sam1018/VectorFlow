@@ -1,12 +1,13 @@
 /**
  * Runs the AI-assisted rebuild on one image from the command line, for development:
  *
- *   npx tsx tests/harness/rebuild.ts data/cartoon-boy-arms-crossed.jpg [model] [--fresh] [--no-review]
+ *   npx tsx tests/harness/rebuild.ts data/cartoon-boy-arms-crossed.jpg [model] [--fresh] [--no-review] [--run=name]
  *
  * The model is reached through the `claude` command-line tool, so this needs Claude
  * Code installed and signed in. Replies are kept in reports/rebuild/<image>/<model>/,
  * and reused on the next run unless --fresh is given, so the build and fitting steps
- * can be re-run without paying for the questions again.
+ * can be re-run without paying for the questions again. --run=name keeps a run in its
+ * own folder, so the same image can be asked about several times and the answers compared.
  */
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { basename, extname, join } from 'node:path'
@@ -20,7 +21,8 @@ const flags = new Set(args.filter((a) => a.startsWith('--')))
 const [file, model = 'claude-opus-5-5'] = args.filter((a) => !a.startsWith('--'))
 if (!file) throw new Error('Usage: tsx tests/harness/rebuild.ts <image> [model] [--fresh] [--no-review]')
 
-const dir = join('reports', 'rebuild', basename(file, extname(file)), model)
+const runName = [...flags].find((f) => f.startsWith('--run='))?.slice(6)
+const dir = join('reports', 'rebuild', basename(file, extname(file)), model, ...(runName ? [runName] : []))
 mkdirSync(dir, { recursive: true })
 
 async function load(path: string): Promise<RasterImage> {
@@ -31,16 +33,16 @@ async function load(path: string): Promise<RasterImage> {
 
 const usage: string[] = []
 const ask: Ask = async (question) => {
-  const saved = join(dir, `${question.step}.txt`)
+  const saved = join(dir, `${question.key}.txt`)
   if (existsSync(saved) && !flags.has('--fresh')) return readFileSync(saved, 'utf8')
   const encoded: string[] = []
   for (const [k, picture] of question.pictures.entries()) {
     const png = await sharp(Buffer.from(picture.data), { raw: { width: picture.width, height: picture.height, channels: 4 } }).png().toBuffer()
-    writeFileSync(join(dir, `${question.step}-${k}.png`), png)
+    writeFileSync(join(dir, `${question.key}-${k}.png`), png)
     encoded.push(png.toString('base64'))
   }
   const answer = await askClaudeCli({ model, system: question.system, text: question.text, pictures: encoded })
-  usage.push(`${question.step}: ${answer.inputTokens} tokens in, ${answer.outputTokens} out`)
+  usage.push(`${question.key}: ${answer.inputTokens} tokens in, ${answer.outputTokens} out`)
   writeFileSync(saved, answer.text)
   return answer.text
 }
@@ -48,7 +50,8 @@ const ask: Ask = async (question) => {
 const image = await load(file)
 const traced = vectorize(image, recommend(image).params)
 const started = Date.now()
-const result = await rebuild(image, traced.doc, ask, { review: !flags.has('--no-review'), onStep: (step) => console.log(`  ${step}...`) })
+const attempts = Number([...flags].find((f) => f.startsWith('--attempts='))?.slice(11) ?? 1)
+const result = await rebuild(image, traced.doc, ask, { review: !flags.has('--no-review'), attempts, onStep: (step) => console.log(`  ${step}...`) })
 const svg = serializeRebuild(result.doc)
 writeFileSync(join(dir, 'rebuilt.svg'), svg)
 writeFileSync(join(dir, 'notes.txt'), [...result.notes, '', ...result.fixes.map((f) => `fix ${f.fix} ${f.element}${f.other ? ' ' + f.other : ''}: ${f.note}`)].join('\n') + '\n')
@@ -73,5 +76,6 @@ console.log(`${basename(file)} with ${model}, ${Math.round((Date.now() - started
 for (const line of usage) console.log(`  ${line}`)
 console.log(`  trace: ${traced.stats.shapes} shapes, ${traced.stats.anchors} anchors, similarity ${compareImages(original, tracedPixels).ssim.toFixed(3)}`)
 console.log(`  rebuild: ${stats.elements} elements in ${result.doc.groups.length} groups, ${stats.anchors} anchors, ${stats.strokes} strokes, ${stats.ellipses} ellipses, similarity ${compareImages(original, rebuiltPixels).ssim.toFixed(3)}`)
+console.log(`  difference from the picture: ${result.difference.toFixed(2)}`)
 console.log(`  fixes from review: ${result.fixes.length} (${result.fixes.filter((f) => f.fix === 'cannot_fix').length} could not be applied)`)
 console.log(`  written to ${dir}`)

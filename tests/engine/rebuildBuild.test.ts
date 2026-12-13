@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { buildRebuild, elementsOf, rebuild, shapeMapFromIds, type Ask, type RasterImage, type RebuildElement, type Scene, type VectorDocument } from '../../src/engine'
+import { buildRebuild, checkScene, elementsOf, rebuild, shapeMapFromIds, type Ask, type Question, type RasterImage, type RebuildElement, type Scene, type VectorDocument } from '../../src/engine'
 import { area } from '../../src/engine/rebuild/masks'
 import { fillMask } from '../../src/engine/rebuild/raster'
 
@@ -134,5 +134,91 @@ describe('the whole rebuild', () => {
 
   it('fails when the first question cannot be answered', async () => {
     await expect(rebuild(image, traced, async () => 'sorry', { review: false })).rejects.toThrow(/no JSON object/)
+  })
+})
+
+describe('checking a description before building', () => {
+  const problems = (change: (s: Scene) => Scene) => checkScene(map(), change(structuredClone(scene))).problems
+
+  it('passes a sound description', () => {
+    expect(checkScene(map(), scene).problems).toEqual([])
+  })
+
+  it('notices a large shape left out, objects of different colours run together, and a broad area called a line', () => {
+    const left = problems((s) => ({ ...s, elements: s.elements.filter((e) => e.name !== 'square_fill'), hides: [] }))
+    expect(left).toHaveLength(1)
+    expect(left[0]).toMatch(/in no element: 3\./)
+
+    const mixed = problems((s) => ({ elements: [{ ...s.elements[1], shapes: [1, 3] }, s.elements[2]], hides: [] }))
+    expect(mixed.some((p) => /disc_fill mixes clearly different colours \(shape 1 against 3\)/.test(p))).toBe(true)
+
+    const broad = problems((s) => ({ elements: [{ ...s.elements[1], shapes: [1] }, { ...s.elements[2], shapes: [2, 3] }], hides: [] }))
+    expect(broad.some((p) => /Shape 3 is listed in disc_outline as a outline, but it is a broad area/.test(p))).toBe(true)
+    // The ring itself, four pixels wide, is accepted as an outline.
+    expect(broad.some((p) => p.startsWith('Shape 2 '))).toBe(false)
+  })
+
+  it('notices "hides" pairs that go round in a circle, and a many-shaped drawing called one object', () => {
+    expect(problems((s) => ({ ...s, hides: [['square_fill', 'disc_fill'], ['disc_fill', 'square_fill']] }))[0]).toMatch(/round in a circle/)
+    const many = shapeMapFromIds(ids.slice().map((v, p) => (v === 0 ? 4 + (p % 12) : v)), W, H, ['background', 'artwork', 'artwork', 'artwork', ...Array.from({ length: 12 }, () => 'artwork' as const)], image)
+    const one: Scene = { elements: [{ name: 'all_fill', role: 'fill', of: null, group: 'main', shapes: many.shapes.map((s) => s.index).filter((n) => n > 0) }], hides: [] }
+    expect(checkScene(many, one).problems.some((p) => /Only one object/.test(p))).toBe(true)
+  })
+})
+
+describe('a rebuild that copes with a poor answer', () => {
+  const loop = (points: [number, number][]) => ({ start: { x: points[0][0], y: points[0][1] }, segs: points.slice(1).concat([points[0]]).map(([x, y]) => ({ t: 'L' as const, x, y })) })
+  const circle = (r: number) => loop(Array.from({ length: 48 }, (_, k) => [55 + r * Math.cos((k * Math.PI) / 24), 50 + r * Math.sin((k * Math.PI) / 24)] as [number, number]))
+  const shape = (id: string, sp: ReturnType<typeof loop>, role: 'artwork' | 'background' = 'artwork') => ({ id, fill: { kind: 'flat' as const, color: { r: 0, g: 0, b: 0, a: 1 } }, subpaths: [sp], role, visible: true, approximated: false, fitError: { max: 0, rms: 0 } })
+  const traced: VectorDocument = { width: W, height: H, gradients: [], shapes: [shape('bg', loop([[0, 0], [W, 0], [W, H], [0, H]]), 'background'), shape('ring', circle(30)), shape('disc', circle(26)), shape('square', loop([[70, 30], [105, 30], [105, 70], [70, 70]]))] }
+  const good = JSON.stringify({ elements: [{ name: 'disc_fill', role: 'fill', of: null, group: 'back', shapes: [2] }, { name: 'disc_outline', role: 'outline', of: 'disc_fill', group: 'back', shapes: [1] }, { name: 'square_fill', role: 'fill', of: null, group: 'front', shapes: [3] }], hides: [['square_fill', 'disc_fill']] })
+  // The square run into the disc as one object: wrong, and caught by the colour check.
+  const poor = JSON.stringify({ elements: [{ name: 'disc_fill', role: 'fill', of: null, group: 'back', shapes: [2, 3] }, { name: 'disc_outline', role: 'outline', of: 'disc_fill', group: 'back', shapes: [1] }], hides: [] })
+
+  it('asks for the description again when the first one fails its checks, saying what was wrong', async () => {
+    const asked: Question[] = []
+    const ask: Ask = async (q) => {
+      asked.push(q)
+      return q.key === 'scene' ? poor : q.key === 'scene-again' ? good : q.step === 'lines' ? '{"lines":[]}' : '{"shapes":[]}'
+    }
+    const result = await rebuild(image, traced, ask, { review: false })
+    expect(asked.map((q) => q.key)).toEqual(['scene', 'scene-again', 'lines', 'forms'])
+    expect(asked[1].text).toContain('An earlier answer to this had the problems below')
+    expect(asked[1].text).toContain('disc_fill mixes clearly different colours')
+    expect(elementsOf(result.doc).map((e) => e.id)).toEqual(['disc_fill', 'disc_outline', 'square_fill'])
+    expect(result.notes.some((n) => n.includes('the second description passed'))).toBe(true)
+    // Every answer is kept for looking at afterwards.
+    expect(result.replies.map((r) => r.key)).toEqual(['scene', 'scene-again', 'lines', 'forms'])
+    expect(result.replies[0].text).toBe(poor)
+  })
+
+  it('keeps the first description when the second is no better', async () => {
+    const ask: Ask = async (q) => (q.step === 'scene' ? poor : q.step === 'lines' ? '{"lines":[]}' : '{"shapes":[]}')
+    const result = await rebuild(image, traced, ask, { review: false })
+    expect(result.notes.some((n) => n.includes('no better, so the first was kept'))).toBe(true)
+    expect(elementsOf(result.doc).map((e) => e.id)).toContain('disc_fill')
+  })
+
+  it('tries as many times as asked and keeps the drawing closest to the picture', async () => {
+    const ask: Ask = async (q) => (q.step === 'scene' ? (q.key.startsWith('try1-') ? poor : good) : q.step === 'lines' ? '{"lines":[]}' : '{"shapes":[]}')
+    const once = await rebuild(image, traced, async (q) => (q.step === 'scene' ? poor : q.step === 'lines' ? '{"lines":[]}' : '{"shapes":[]}'), { review: false })
+    const twice = await rebuild(image, traced, ask, { review: false, attempts: 2 })
+    expect(twice.difference).toBeLessThan(once.difference)
+    expect(elementsOf(twice.doc).map((e) => e.id)).toContain('square_fill')
+    expect(twice.replies.map((r) => r.key).filter((k) => k.endsWith('scene'))).toEqual(['try1-scene', 'try2-scene'])
+    expect(twice.notes.some((n) => /Attempt 2 differs from the picture by .* kept the new one/.test(n))).toBe(true)
+  })
+
+  it('drops a review\'s changes when they move the drawing away from the picture', async () => {
+    const ask: Ask = async (q) => {
+      if (q.step === 'scene') return good
+      if (q.step === 'review') return '{"fixes":[{"element":"square_fill","fix":"delete","other":null,"note":"Not in the original."}]}'
+      return q.step === 'lines' ? '{"lines":[]}' : '{"shapes":[]}'
+    }
+    const result = await rebuild(image, traced, ask)
+    expect(elementsOf(result.doc).map((e) => e.id)).toContain('square_fill')
+    expect(result.notes.some((n) => n.includes('moved the drawing away from the picture'))).toBe(true)
+    expect(result.fixes[0].fix).toBe('cannot_fix')
+    expect(result.fixes[0].note).toMatch(/made the drawing worse/)
   })
 })

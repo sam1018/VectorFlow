@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { buildShapeMap, fitToPicture, rebuildStats, serializeRebuild, splitAtNecks, type RasterImage, type RebuildDocument, type Subpath, type VectorDocument } from '../../src/engine'
+import { buildShapeMap, fitToPicture, rebuildStats, serializeRebuild, shapeMapFromIds, splitAtNecks, type RasterImage, type RebuildDocument, type Subpath, type VectorDocument } from '../../src/engine'
 import { area, close, components, convexHull, dilate, distance, erode, fillHoles, thin } from '../../src/engine/rebuild/masks'
 import { ellipsePath, fillMask, strokeMask } from '../../src/engine/rebuild/raster'
 
@@ -113,6 +113,44 @@ describe('shape map', () => {
     expect(tail.area).toBeLessThanOrEqual(90)
     expect(map.shapes[1].area + tail.area).toBe(400 + 90)
     expect(map.shapes[2].area).toBe(150)
+  })
+})
+
+describe('a web of lines with solid areas on it', () => {
+  it('has its solid areas cut out as shapes of their own, and a plain solid shape is left alone', () => {
+    // Black outlines 6 wide round a 200 by 150 box, with a solid black block 80 by 70 in one corner:
+    // what a trace returns when outlines and a fill share a colour.
+    const W = 260
+    const H = 200
+    const inWeb = (x: number, y: number) => {
+      const inBox = x >= 30 && x < 230 && y >= 25 && y < 175
+      const onLine = inBox && (x < 36 || x >= 224 || y < 31 || y >= 169 || (x >= 127 && x < 133))
+      return onLine || (x >= 36 && x < 116 && y >= 99 && y < 169)
+    }
+    const ids = new Int32Array(W * H)
+    const data = new Uint8ClampedArray(W * H * 4).fill(255)
+    for (let y = 0; y < H; y++) {
+      for (let x = 0; x < W; x++) {
+        // 0 background, 1 the black web, 2 a plain solid square elsewhere.
+        const id = inWeb(x, y) ? 1 : x >= 140 && x < 215 && y >= 40 && y < 160 ? 2 : 0
+        ids[y * W + x] = id
+        if (id) data.set(id === 1 ? [0, 0, 0] : [200, 40, 40], (y * W + x) * 4)
+      }
+    }
+    const image: RasterImage = { width: W, height: H, data }
+    const map = shapeMapFromIds(ids, W, H, ['background', 'artwork', 'artwork'], image)
+    const before = map.shapes[1].area
+    expect(splitAtNecks(map, image)).toBe(1)
+    const block = map.shapes[3]
+    expect(block.splitFrom).toBe(1)
+    // The block is 80 by 70, and takes with it the stretch of line along its two outer sides.
+    expect(block.area).toBeGreaterThanOrEqual(80 * 70)
+    expect(block.area).toBeLessThanOrEqual(86 * 76 + 100)
+    expect(map.shapes[1].area + block.area).toBe(before)
+    // The web keeps its number and is now lines only; the solid square was not touched.
+    expect(map.shapes[2].area).toBe(75 * 120)
+    expect(map.ids[(134 * W + 70)]).toBe(3)
+    expect(map.ids[(27 * W + 100)]).toBe(1)
   })
 })
 

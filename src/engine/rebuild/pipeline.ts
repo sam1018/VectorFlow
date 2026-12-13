@@ -7,6 +7,7 @@
 import type { RasterImage, VectorDocument } from '../model/document'
 import { parseFixes, parseForms, parseLines, parseScene, type Fix, type LineSpec, type Scene } from './answers'
 import { buildRebuild } from './build'
+import { checkScene } from './check'
 import { describeShapes, type Picture } from './describe'
 import { fitToPicture, type FitReport, type Form } from './fit'
 import { elementsOf, type RebuildDocument } from './model'
@@ -17,6 +18,8 @@ import { buildShapeMap, splitAtNecks } from './shapeMap'
 export interface Question {
   /** Which step is asking, for progress display and for caching answers. */
   step: 'scene' | 'lines' | 'forms' | 'review'
+  /** Unique within a run: the step, plus which attempt and whether it is a second try. For keeping answers. */
+  key: string
   system: string
   pictures: Picture[]
   text: string
@@ -27,9 +30,20 @@ export type Ask = (question: Question) => Promise<string>
 
 export type RebuildStep = 'shapes' | 'scene' | 'lines' | 'forms' | 'build' | 'fit' | 'review' | 'apply'
 
+/** One question's answer as the model gave it, kept so a run can be examined afterwards. */
+export interface Reply {
+  key: string
+  text: string
+}
+
 export interface RebuildOptions {
   /** Ask the model to review the result and apply its fixes. Default true. */
   review?: boolean
+  /**
+   * How many times to describe and build the drawing; the one closest to the picture is
+   * kept. The model's description varies from run to run. Default 1.
+   */
+  attempts?: number
   onStep?: (step: RebuildStep) => void
 }
 
@@ -41,8 +55,12 @@ export interface RebuildResult {
   /** Fixes the review asked for; those marked "cannot_fix" were not applied. */
   fixes: Fix[]
   fit: FitReport
+  /** Mean absolute colour difference from the picture, per channel, 0 to 255. Lower is closer. */
+  difference: number
   /** Decisions and dropped answer entries, in plain words. */
   notes: string[]
+  /** Every answer the model gave, in the order asked. */
+  replies: Reply[]
 }
 
 /** Rebuilds `image` from its trace `traced`, asking a model through `ask`. */
@@ -59,60 +77,123 @@ export async function rebuild(image: RasterImage, traced: VectorDocument, ask: A
   const crops = described.sources.length
   const both = [...described.sources, ...described.maps]
 
-  step('scene')
-  const scene = parseScene(await ask({ step: 'scene', system, pictures: both, text: scenePrompt(described.table, crops) }), map.shapes.length)
-  notes.push(...scene.problems)
-
-  step('lines')
-  let lines: LineSpec[] = []
-  try {
-    const parsed = parseLines(await ask({ step: 'lines', system, pictures: both, text: linesPrompt(scene.value, crops) }), scene.value, map.shapes.length)
-    lines = parsed.value
-    notes.push(...parsed.problems)
-  } catch (error) {
-    notes.push(`Line details skipped: ${message(error)}`)
+  const replies: Reply[] = []
+  const put = async (question: Question) => {
+    const text = await ask(question)
+    replies.push({ key: question.key, text })
+    return text
   }
 
-  step('forms')
-  let forms = new Map<string, Form>()
-  try {
-    const parsed = parseForms(await ask({ step: 'forms', system, pictures: described.sources, text: formsPrompt(scene.value, crops) }))
-    forms = parsed.value
-    notes.push(...parsed.problems)
-  } catch (error) {
-    notes.push(`Expected forms skipped: ${message(error)}`)
+  /** Describes the picture, builds it and fits it, once. `tag` marks which attempt is asking. */
+  const attempt = async (tag: string) => {
+    const log: string[] = []
+    step('scene')
+    const prompt = scenePrompt(described.table, crops)
+    let scene = parseScene(await put({ step: 'scene', key: `${tag}scene`, system, pictures: both, text: prompt }), map.shapes.length)
+    let check = checkScene(map, scene.value)
+    if (check.problems.length) {
+      // Ask once more, saying what was wrong, and keep whichever answer has fewer problems.
+      log.push(`The first description had problems: ${check.problems.join(' ')}`)
+      try {
+        const again = `${prompt}\n\nAn earlier answer to this had the problems below. Give a complete new answer that avoids them.\n${check.problems.map((p) => `- ${p}`).join('\n')}`
+        const second = parseScene(await put({ step: 'scene', key: `${tag}scene-again`, system, pictures: both, text: again }), map.shapes.length)
+        const recheck = checkScene(map, second.value)
+        if (recheck.problems.length < check.problems.length) {
+          scene = second
+          check = recheck
+          log.push(recheck.problems.length ? `Asked again; the second description still had problems: ${recheck.problems.join(' ')}` : 'Asked again; the second description passed.')
+        } else {
+          log.push('Asked again; the second description was no better, so the first was kept.')
+        }
+      } catch (error) {
+        log.push(`Asking again failed: ${message(error)}`)
+      }
+    }
+    log.push(...scene.problems)
+
+    step('lines')
+    let lines: LineSpec[] = []
+    try {
+      const parsed = parseLines(await put({ step: 'lines', key: `${tag}lines`, system, pictures: both, text: linesPrompt(scene.value, crops) }), scene.value, map.shapes.length)
+      lines = parsed.value
+      log.push(...parsed.problems)
+    } catch (error) {
+      log.push(`Line details skipped: ${message(error)}`)
+    }
+
+    step('forms')
+    let forms = new Map<string, Form>()
+    try {
+      const parsed = parseForms(await put({ step: 'forms', key: `${tag}forms`, system, pictures: described.sources, text: formsPrompt(scene.value, crops) }))
+      forms = parsed.value
+      log.push(...parsed.problems)
+    } catch (error) {
+      log.push(`Expected forms skipped: ${message(error)}`)
+    }
+
+    const make = (fixes: Fix[]) => {
+      step('build')
+      const built = buildRebuild({ map, scene: scene.value, lines, fixes })
+      step('fit')
+      const forced = new Set(fixes.filter((f) => f.fix === 'ellipse').map((f) => f.element))
+      const adjusted = new Map(forms)
+      for (const f of fixes) if (f.fix === 'free_form') adjusted.set(f.element, 'cornered')
+      const fitted = fitToPicture(built.doc, image, { forms: adjusted, forceEllipse: forced })
+      return { built, fitted, difference: pictureDifference(fitted.doc, image) }
+    }
+    return { scene: scene.value, lines, forms, make, log, tag, ...make([]) }
   }
 
-  const make = (fixes: Fix[]) => {
-    step('build')
-    const built = buildRebuild({ map, scene: scene.value, lines, fixes })
-    step('fit')
-    const forced = new Set(fixes.filter((f) => f.fix === 'ellipse').map((f) => f.element))
-    const adjusted = new Map(forms)
-    for (const f of fixes) if (f.fix === 'free_form') adjusted.set(f.element, 'cornered')
-    const fitted = fitToPicture(built.doc, image, { forms: adjusted, forceEllipse: forced })
-    return { built, fitted }
+  const attempts = Math.max(1, Math.round(options.attempts ?? 1))
+  let best = await attempt(attempts > 1 ? 'try1-' : '')
+  for (let k = 2; k <= attempts; k++) {
+    try {
+      const other = await attempt(`try${k}-`)
+      notes.push(`Attempt ${k} differs from the picture by ${other.difference.toFixed(2)}, against ${best.difference.toFixed(2)}; kept the ${other.difference < best.difference ? 'new' : 'earlier'} one.`)
+      if (other.difference < best.difference) best = other
+    } catch (error) {
+      notes.push(`Attempt ${k} failed: ${message(error)}`)
+    }
   }
-  let { built, fitted } = make([])
+  notes.push(...best.log)
+  let { built, fitted, difference } = best
   let fixes: Fix[] = []
 
   if (options.review !== false) {
     step('review')
     try {
       const known = new Set(elementsOf(fitted.doc).map((e) => e.id))
-      const parsed = parseFixes(await ask({ step: 'review', system, pictures: reviewPictures(fitted.doc, image), text: reviewPrompt(elementListing(fitted.doc), crops) }), known)
+      const parsed = parseFixes(await put({ step: 'review', key: `${best.tag}review`, system, pictures: reviewPictures(fitted.doc, image), text: reviewPrompt(elementListing(fitted.doc), crops) }), known)
       fixes = parsed.value
       notes.push(...parsed.problems)
       if (fixes.some((f) => f.fix !== 'cannot_fix')) {
         step('apply')
-        ;({ built, fitted } = make(fixes))
+        const revised = best.make(fixes)
+        // A review can make things worse; its changes are kept only if the drawing is no further from the picture.
+        if (revised.difference <= difference * 1.05) ({ built, fitted, difference } = revised)
+        else {
+          notes.push(`The review's changes moved the drawing away from the picture (${revised.difference.toFixed(2)} against ${difference.toFixed(2)}), so they were not kept.`)
+          fixes = fixes.map((f) => (f.fix === 'cannot_fix' ? f : { ...f, fix: 'cannot_fix' as const, note: `${f.note} (Tried; it made the drawing worse.)` }))
+        }
       }
     } catch (error) {
       notes.push(`Review skipped: ${message(error)}`)
     }
   }
   notes.push(...built.notes)
-  return { doc: fitted.doc, scene: scene.value, lines, forms, fixes, fit: fitted.report, notes }
+  return { doc: fitted.doc, scene: best.scene, lines: best.lines, forms: best.forms, fixes, fit: fitted.report, difference, notes, replies }
+}
+
+/** Mean absolute colour difference between the rebuilt drawing and the picture, per channel. */
+export function pictureDifference(doc: RebuildDocument, image: RasterImage): number {
+  const drawn = renderRebuild(doc, 1)
+  let sum = 0
+  const n = Math.min(drawn.data.length, image.data.length)
+  for (let p = 0; p < n; p += 4) {
+    const alpha = image.data[p + 3] / 255
+    for (let c = 0; c < 3; c++) sum += Math.abs(drawn.data[p + c] - (image.data[p + c] * alpha + 255 * (1 - alpha)))
+  }
+  return n ? sum / ((n / 4) * 3) : 0
 }
 
 const message = (error: unknown) => (error instanceof Error ? error.message : String(error))

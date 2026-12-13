@@ -307,6 +307,11 @@ export function buildRebuild(input: BuildInput): BuildResult {
       for (let p = 0; p < N; p++) if (surface[p]) outside[p] = 0
       return distance(outside, frame, false)
     })
+    // How close counts as "running along" depends on how heavy the drawing's outlines are:
+    // a pixel in the far half of a thick outline is still that outline.
+    const typical = lineWidth(maskOfAll(elements.filter((e) => e.role === 'outline').map((e) => e.name)))
+    const slack = Math.max(5, typical + 1)
+    const reach = Math.max(6, typical * 1.5)
     const made = new Map<string, Element>()
     for (let p = 0; p < N && objects.length > 1; p++) {
       const e = find(at[p])
@@ -315,10 +320,10 @@ export function buildRebuild(input: BuildInput): BuildResult {
       if (own < 0) continue
       let nearest = Infinity
       for (const d of far) nearest = Math.min(nearest, d[p])
-      if (far[own][p] <= nearest + 5 || nearest > 6) continue
+      if (far[own][p] <= nearest + slack || nearest > reach) continue
       let best = -1
       for (let k = 0; k < objects.length; k++) {
-        if (far[k][p] > nearest + 5) continue
+        if (far[k][p] > nearest + slack) continue
         if (best < 0 || stacking(objects[k].name) > stacking(objects[best].name)) best = k
       }
       const to = objects[best]

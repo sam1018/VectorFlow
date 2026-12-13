@@ -89,7 +89,7 @@ describe('the local endpoints', () => {
     const picture: Picture = { kind: 'source', width: 1, height: 1, data: new Uint8ClampedArray(4) }
     const used: unknown[] = []
     const ask = createLocalAsk({ model: 'claude-opus-5-5', encode: async () => 'AAAA', fetcher: through, onUsage: (step, usage) => used.push([step, usage]) })
-    const q: Question = { step: 'forms', system: 'Be exact.', pictures: [picture], text: 'Describe it.' }
+    const q: Question = { step: 'forms', key: 'forms', system: 'Be exact.', pictures: [picture], text: 'Describe it.' }
     expect(JSON.parse(await ask(q))).toEqual({ model: 'claude-opus-5-5', system: 'Be exact.', tools: '', text: 'Describe it.', images: 1 })
     expect(used).toEqual([['forms', { inputTokens: 100, outputTokens: 7 }]])
   })
@@ -104,7 +104,7 @@ describe('the local endpoints', () => {
     await new Promise<void>((resolve) => other.listen(0, '127.0.0.1', resolve))
     const port = (other.address() as { port: number }).port
     const ask = createLocalAsk({ model: 'claude-opus-5-5', encode: async () => '', fetcher: ((path: string, init?: RequestInit) => fetch(`http://127.0.0.1:${port}${path}`, init)) as typeof fetch })
-    await expect(ask({ step: 'scene', system: '', pictures: [], text: '' })).rejects.toThrow(/not signed in/)
+    await expect(ask({ step: 'scene', key: 'scene', system: '', pictures: [], text: '' })).rejects.toThrow(/not signed in/)
     await new Promise((resolve) => other.close(resolve))
   })
 

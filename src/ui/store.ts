@@ -131,6 +131,8 @@ interface State {
   preferKey: boolean
   rebuildModel: string
   rebuildReview: boolean
+  /** Describe and build this many times and keep the closest; Claude's answers vary from run to run. */
+  rebuildAttempts: number
 
   setTab(tab: 'trace' | 'rebuild'): void
   setKey(key: string, remember: boolean): void
@@ -258,6 +260,7 @@ export const useStudio = create<State>((set, get) => {
   preferKey: false,
   rebuildModel: DEFAULT_MODEL,
   rebuildReview: true,
+  rebuildAttempts: 1,
 
   setTab(tab) {
     const { rebuild, result, traceResult } = get()
@@ -279,7 +282,7 @@ export const useStudio = create<State>((set, get) => {
   },
 
   runRebuild() {
-    const { source, traceResult, rebuildModel, rebuildReview } = get()
+    const { source, traceResult, rebuildModel, rebuildReview, rebuildAttempts } = get()
     const access = claudeAccess(get())
     if (!source || !traceResult || !access) return
     const started = performance.now()
@@ -292,6 +295,7 @@ export const useStudio = create<State>((set, get) => {
         access,
         model: rebuildModel,
         review: rebuildReview,
+        attempts: rebuildAttempts,
         onStep: (step) => set({ rebuild: { ...get().rebuild, step } }),
         onUsage: (usage) => set({ rebuild: { ...get().rebuild, usage } }),
       })

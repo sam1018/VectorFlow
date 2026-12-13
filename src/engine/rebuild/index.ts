@@ -2,3 +2,6 @@ export { elementsOf, rebuildStats, type Geometry, type RebuildDocument, type Reb
 export { serializeRebuild, type RebuildSerializeOptions } from './serialize'
 export { buildShapeMap, splitAtNecks, type ShapeInfo, type ShapeMap, type SplitOptions } from './shapeMap'
 export { fitToPicture, type FitOptions, type FitReport, type Form } from './fit'
+export { extractJson, parseFixes, parseForms, parseLines, parseScene, type Fix, type FixKind, type LineKind, type LineSpec, type Parsed, type Scene, type SceneElement } from './answers'
+export { describeShapes, type DescribeOptions, type Description, type Picture } from './describe'
+export { formsPrompt, linesPrompt, reviewPrompt, scenePrompt, systemPrompt } from './prompts'

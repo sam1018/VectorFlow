@@ -2,7 +2,7 @@ import { useEffect, useMemo, type ReactNode } from 'react'
 import { documentStats, type Gradient, type RGBA, type Shape } from '../../engine'
 import { measureSimilarity } from '../quality'
 import { useShownDocument, useShownSvg } from '../shown'
-import { useStudio, type Snapshot } from '../store'
+import { showingRebuild, useStudio, type Snapshot } from '../store'
 
 /** A very complex trace has thousands of shapes; listing them all would stall the page. */
 const MAX_LISTED = 400
@@ -11,6 +11,8 @@ const MAX_LISTED = 400
 export function Inspector() {
   const source = useStudio((s) => s.source)
   const result = useStudio((s) => s.result)
+  // An AI rebuild names its parts; a trace only numbers its shapes.
+  const rebuilt = useStudio(showingRebuild)
   const edits = useStudio((s) => s.edits)
   const hideBackground = useStudio((s) => s.hideBackground)
   const elapsed = useStudio((s) => s.elapsed)
@@ -157,14 +159,14 @@ export function Inspector() {
 
       {doc && (
         <section className="flex min-h-0 flex-1 flex-col border-b border-line last:border-b-0">
-          <h2 className="px-3 pb-2 pt-3 text-[12px] font-semibold">Shapes</h2>
+          <h2 className="px-3 pb-2 pt-3 text-[12px] font-semibold">{rebuilt ? 'Parts' : 'Shapes'}</h2>
           <ul className="scroll-thin min-h-32 flex-1 overflow-y-auto pb-2 max-md:max-h-80">
             {/* Front to back, as in a layers panel. */}
             {[...doc.shapes].reverse().slice(0, MAX_LISTED).map((shape, index) => (
               <ShapeRow
                 key={shape.id}
                 shape={shape}
-                name={shape.role === 'background' ? 'Background' : `${shape.stroke ? 'Line' : 'Shape'} ${doc.shapes.length - index}`}
+                name={rebuilt ? shape.id.replace(/_/g, ' ') : shape.role === 'background' ? 'Background' : `${shape.stroke ? 'Line' : 'Shape'} ${doc.shapes.length - index}`}
                 gradient={shape.fill.kind === 'gradient' ? doc.gradients[shape.fill.ref] : null}
                 selected={selected === shape.id}
                 onSelect={() => set({ selected: selected === shape.id ? null : shape.id })}

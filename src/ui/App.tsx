@@ -2,8 +2,9 @@ import { useEffect, useRef, useState } from 'react'
 import { Canvas } from './components/Canvas'
 import { Controls } from './components/Controls'
 import { Inspector } from './components/Inspector'
+import { RebuildPanel } from './components/RebuildPanel'
 import { Toolbar } from './components/Toolbar'
-import { STAGE_LABELS, useStudio } from './store'
+import { REBUILD_STEP_LABELS, showingRebuild, STAGE_LABELS, useStudio } from './store'
 import { fitToView, zoomBy, zoomTo } from './view'
 
 export function App() {
@@ -11,6 +12,7 @@ export function App() {
   const input = useRef<HTMLInputElement>(null)
   const choose = () => input.current?.click()
   const [dragging, setDragging] = useState(false)
+  const tab = useStudio((s) => s.tab)
 
   // Keyboard: + and - zoom, 0 fits, 1 shows at 100%, X toggles X-Ray.
   useEffect(() => {
@@ -72,7 +74,7 @@ export function App() {
       />
       <Toolbar onChoose={choose} />
       <div className="flex min-h-0 flex-1 max-md:flex-col max-md:overflow-y-auto">
-        <Controls />
+        {tab === 'rebuild' ? <RebuildPanel /> : <Controls />}
         <main className="relative flex min-w-0 flex-1 flex-col max-md:order-first max-md:min-h-[60vh]">
           <div className="relative min-h-0 flex-1">
             <Canvas onChoose={choose} />
@@ -105,6 +107,12 @@ function StatusBar() {
   const set = useStudio((s) => s.set)
   const action = 'rounded px-2 py-0.5 text-ink hover:bg-raised'
 
+  const rebuilding = useStudio((s) => s.rebuild.status === 'running')
+  const rebuildStep = useStudio((s) => s.rebuild.step)
+  const cancelRebuild = useStudio((s) => s.cancelRebuild)
+  const rebuilt = useStudio(showingRebuild)
+  const rebuildSeconds = useStudio((s) => Math.round(s.rebuild.elapsed / 1000))
+
   let content
   if (openError) {
     content = (
@@ -112,6 +120,15 @@ function StatusBar() {
         <span className="text-danger">{openError}</span>
         <button className={action} onClick={() => set({ openError: null })}>
           Dismiss
+        </button>
+      </>
+    )
+  } else if (rebuilding) {
+    content = (
+      <>
+        <span>AI rebuild: {rebuildStep ? REBUILD_STEP_LABELS[rebuildStep] : 'starting'}…</span>
+        <button className={action} onClick={cancelRebuild}>
+          Cancel
         </button>
       </>
     )
@@ -156,6 +173,8 @@ function StatusBar() {
         </button>
       </>
     )
+  } else if (status === 'done' && rebuilt) {
+    content = <span>Showing the AI rebuild, made in {rebuildSeconds} s. It is a redrawing, not an exact trace.</span>
   } else if (status === 'done') {
     content = <span>Traced in {(elapsed / 1000).toFixed(2)} s</span>
   } else {
@@ -164,7 +183,7 @@ function StatusBar() {
 
   return (
     <div className="relative flex h-7 shrink-0 items-center gap-2 border-t border-line bg-panel px-3 text-muted" role="status" aria-live="polite">
-      {status === 'running' && (
+      {(status === 'running' || rebuilding) && (
         <div className="absolute inset-x-0 top-0 h-0.5 overflow-hidden">
           <div className="progress-sweep h-full w-1/4 bg-accent" />
         </div>

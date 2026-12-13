@@ -1,4 +1,4 @@
-import { serializeSvg, type VectorDocument } from '../engine'
+import { serializeRebuild, serializeSvg, type RebuildDocument, type VectorDocument } from '../engine'
 
 export interface ExportOptions {
   /** Readable: indented, one element per line. Minified: as small as it can be made without changing the picture or its structure. */
@@ -27,6 +27,28 @@ export async function exportSvg(doc: VectorDocument, options: ExportOptions): Pr
       {
         name: 'preset-default',
         params: { overrides: { cleanupIds: false, collapseGroups: false, mergePaths: false } },
+      },
+    ],
+  })
+  return result.data
+}
+
+/**
+ * Produces the SVG text for a rebuilt document: named groups, named elements, and
+ * ellipses kept as ellipses. Minifying keeps ids and groups, as above.
+ */
+export async function exportRebuildSvg(doc: RebuildDocument, options: ExportOptions): Promise<string> {
+  const precision = Math.min(3, Math.max(0, Math.round(options.precision)))
+  const text = serializeRebuild(doc, { precision })
+  if (options.format === 'readable') return text
+  const { optimize } = await import('svgo/browser')
+  const result = optimize(text, {
+    multipass: true,
+    floatPrecision: precision,
+    plugins: [
+      {
+        name: 'preset-default',
+        params: { overrides: { cleanupIds: false, collapseGroups: false, mergePaths: false, convertShapeToPath: false } },
       },
     ],
   })

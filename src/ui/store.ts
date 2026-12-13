@@ -1,5 +1,9 @@
 import { create } from 'zustand'
-import { PRESETS, type Params, type Recommendation, type RGBA, type Similarity, type StageId, type VectorDocument, type VectorResult } from '../engine'
+import { documentStats, PRESETS, toVectorDocument, type Params, type Recommendation, type RebuildStep, type RGBA, type Similarity, type StageId, type VectorDocument, type VectorResult } from '../engine'
+import { forgetKey, loadKey, saveKey } from '../ai/key'
+import { DEFAULT_MODEL, type Usage } from '../ai/models'
+import { Rebuilder } from '../worker/rebuildClient'
+import type { RebuildOutcome } from '../worker/rebuildProtocol'
 import { DEFAULT_EXPORT, type ExportOptions } from '../export/exportSvg'
 import { Cancelled, Vectorizer } from '../worker/client'
 import { loadImageFile, type Source } from './importImage'
@@ -42,6 +46,24 @@ export interface HistoryEntry {
 const MAX_HISTORY = 50
 /** Changes of the same kind made within this many milliseconds are one step, such as dragging in a colour picker. */
 const COALESCE_WINDOW = 800
+
+/** The AI rebuild of the current image: how the last run went and what it produced. */
+export interface RebuildState {
+  status: 'idle' | 'running' | 'done' | 'failed' | 'cancelled'
+  step: RebuildStep | null
+  error: string | null
+  /** Tokens used so far in the current or last run. */
+  usage: Usage
+  /** The model the current or last run used. */
+  model: string
+  /** Milliseconds the last finished run took. */
+  elapsed: number
+  outcome: RebuildOutcome | null
+  /** The rebuilt drawing in the form the canvas and inspector show. */
+  result: VectorResult | null
+}
+
+const NO_REBUILD: RebuildState = { status: 'idle', step: null, error: null, usage: { inputTokens: 0, outputTokens: 0 }, model: DEFAULT_MODEL, elapsed: 0, outcome: null, result: null }
 
 /** The preset entry that lets the engine choose settings from the image. */
 export const AUTO = 'auto'
@@ -92,7 +114,22 @@ interface State {
   committed: HistoryEntry | null
   /** How many shape changes the last trace removed. Shown once, with an offer to undo. */
   lostEdits: number
+  /** Which left panel is open. The picture shown follows it when a rebuild exists. */
+  tab: 'trace' | 'rebuild'
+  /** The latest plain trace, to return to from the rebuilt drawing. */
+  traceResult: VectorResult | null
+  rebuild: RebuildState
+  /** The user's Anthropic API key, or null when none has been entered. */
+  apiKey: string | null
+  keyRemembered: boolean
+  rebuildModel: string
+  rebuildReview: boolean
 
+  setTab(tab: 'trace' | 'rebuild'): void
+  setKey(key: string, remember: boolean): void
+  forgetKey(): void
+  runRebuild(): void
+  cancelRebuild(): void
   openFile(file: File): Promise<void>
   setParam<K extends keyof Params>(key: K, value: Params[K]): void
   applyPreset(id: string): void
@@ -110,6 +147,8 @@ interface State {
 }
 
 const vectorizer = new Vectorizer()
+const rebuilder = new Rebuilder()
+const storedKey = loadKey()
 let timer: ReturnType<typeof setTimeout> | undefined
 let nextSnapshot = 1
 
@@ -203,13 +242,76 @@ export const useStudio = create<State>((set, get) => {
   future: [],
   committed: null,
   lostEdits: 0,
+  tab: 'trace',
+  traceResult: null,
+  rebuild: NO_REBUILD,
+  apiKey: storedKey?.key ?? null,
+  keyRemembered: storedKey?.remembered ?? false,
+  rebuildModel: DEFAULT_MODEL,
+  rebuildReview: true,
+
+  setTab(tab) {
+    const { rebuild, result, traceResult } = get()
+    set({ tab })
+    // The picture follows the tab: the rebuilt drawing if there is one, otherwise the trace.
+    if (tab === 'rebuild' && rebuild.result && result !== rebuild.result) commit({ result: rebuild.result, edits: {}, selected: null, lostEdits: 0 })
+    else if (tab === 'trace' && rebuild.result && result === rebuild.result && traceResult) commit({ result: traceResult, edits: {}, selected: null, lostEdits: 0 })
+  },
+
+  setKey(key, remember) {
+    const trimmed = key.trim()
+    saveKey(trimmed, remember)
+    set({ apiKey: trimmed, keyRemembered: remember })
+  },
+
+  forgetKey() {
+    forgetKey()
+    set({ apiKey: null, keyRemembered: false })
+  },
+
+  runRebuild() {
+    const { source, traceResult, apiKey, rebuildModel, rebuildReview } = get()
+    if (!source || !traceResult || !apiKey) return
+    const started = performance.now()
+    const previous = get().rebuild
+    set({ rebuild: { ...previous, status: 'running', step: null, error: null, usage: { inputTokens: 0, outputTokens: 0 }, model: rebuildModel } })
+    rebuilder
+      .run({
+        image: source.image,
+        traced: traceResult.doc,
+        apiKey,
+        model: rebuildModel,
+        review: rebuildReview,
+        onStep: (step) => set({ rebuild: { ...get().rebuild, step } }),
+        onUsage: (usage) => set({ rebuild: { ...get().rebuild, usage } }),
+      })
+      .then((outcome) => {
+        const doc = toVectorDocument(outcome.doc)
+        const result: VectorResult = { doc, stats: documentStats(doc), maxFitError: 0, timings: { denoise: 0, segment: 0, fills: 0, planarMap: 0, fit: 0, assemble: 0 } }
+        set({ rebuild: { ...get().rebuild, status: 'done', step: null, outcome, result, elapsed: performance.now() - started } })
+        if (get().tab === 'rebuild') commit({ result, edits: {}, selected: null, lostEdits: 0 })
+      })
+      .catch((error: unknown) => {
+        if (error instanceof Cancelled) return
+        set({ rebuild: { ...get().rebuild, status: 'failed', step: null, error: error instanceof Error ? error.message : String(error) } })
+      })
+  },
+
+  cancelRebuild() {
+    if (!rebuilder.busy) return
+    rebuilder.cancel()
+    set({ rebuild: { ...get().rebuild, status: 'cancelled', step: null } })
+  },
 
   async openFile(file) {
     try {
       const source = await loadImageFile(file)
       vectorizer.cancel()
-      // Snapshots belong to the image they were made from.
+      rebuilder.cancel()
+      // Snapshots belong to the image they were made from, and so does a rebuild.
       set({
+        rebuild: NO_REBUILD,
+        traceResult: null,
         source,
         openError: null,
         result: null,
@@ -261,6 +363,7 @@ export const useStudio = create<State>((set, get) => {
     vectorizer
       .run(source.image, params, presetId === AUTO && autoPending, (stage) => set({ stage }))
       .then(({ result, choice }) => {
+        set({ traceResult: result })
         commit({
           status: 'done',
           stage: null,
@@ -400,4 +503,20 @@ export const STAGE_LABELS: Record<StageId, string> = {
   planarMap: 'Tracing boundaries',
   fit: 'Fitting curves',
   assemble: 'Building shapes',
+}
+
+/** True when the picture on screen is the AI rebuild rather than a plain trace. */
+export function showingRebuild(state: Pick<State, 'result' | 'rebuild'>): boolean {
+  return state.result !== null && state.result === state.rebuild.result
+}
+
+export const REBUILD_STEP_LABELS: Record<RebuildStep, string> = {
+  shapes: 'Preparing the traced shapes',
+  scene: 'Asking what the objects are and which hides which',
+  lines: 'Asking what the lines are',
+  forms: 'Asking what basic form each part has',
+  build: 'Building the drawing',
+  fit: 'Fitting it to the picture',
+  review: 'Asking for a review of the result',
+  apply: 'Applying the review',
 }

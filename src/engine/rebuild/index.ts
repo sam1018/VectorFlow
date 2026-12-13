@@ -7,3 +7,4 @@ export { describeShapes, type DescribeOptions, type Description, type Picture } 
 export { formsPrompt, linesPrompt, reviewPrompt, scenePrompt, systemPrompt } from './prompts'
 export { buildRebuild, type BuildInput, type BuildResult } from './build'
 export { elementListing, rebuild, renderRebuild, reviewPictures, type Ask, type Question, type RebuildOptions, type RebuildResult, type RebuildStep } from './pipeline'
+export { applyElementEdits, toVectorDocument, type ElementEdits } from './convert'

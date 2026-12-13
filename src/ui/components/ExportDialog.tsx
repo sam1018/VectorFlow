@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
-import { exportSvg, type ExportOptions } from '../../export/exportSvg'
+import type { ExportOptions } from '../../export/exportSvg'
+import { exportShown } from '../exportShown'
 import { applyEdits, useStudio } from '../store'
 
 const PREVIEW_LIMIT = 30_000
@@ -44,7 +45,7 @@ export function ExportDialog({ open, onClose }: { open: boolean; onClose(): void
     setCode(null)
     setFailure(null)
     setCopied(false)
-    exportSvg(doc, options)
+    exportShown(doc, options)
       .then((text) => current && setCode(text))
       .catch((error: unknown) => current && setFailure(error instanceof Error ? error.message : String(error)))
     return () => {

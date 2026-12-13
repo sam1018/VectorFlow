@@ -1,5 +1,5 @@
 import { useMemo, useState } from 'react'
-import { exportSvg } from '../../export/exportSvg'
+import { exportShown } from '../exportShown'
 import { applyEdits, hasUncommittedChange, useStudio, type CompareMode } from '../store'
 import { fitToView, zoomBy, zoomTo } from '../view'
 import { downloadText, ExportDialog, svgFilename } from './ExportDialog'
@@ -25,6 +25,8 @@ export function Toolbar({ onChoose }: { onChoose(): void }) {
   const xrayHandles = useStudio((s) => s.xrayHandles)
   const zoom = useStudio((s) => s.zoom)
   const set = useStudio((s) => s.set)
+  const tab = useStudio((s) => s.tab)
+  const setTab = useStudio((s) => s.setTab)
   const ready = source !== null
 
   const exportOptions = useStudio((s) => s.exportOptions)
@@ -37,7 +39,7 @@ export function Toolbar({ onChoose }: { onChoose(): void }) {
   // One click saves with the options last chosen in the export dialog.
   const download = async () => {
     if (!doc || !source) return
-    downloadText(await exportSvg(doc, exportOptions), svgFilename(source.name))
+    downloadText(await exportShown(doc, exportOptions), svgFilename(source.name))
   }
 
   return (
@@ -52,6 +54,23 @@ export function Toolbar({ onChoose }: { onChoose(): void }) {
       <button className={button} disabled={!canRedo} onClick={redo} title="Redo (Ctrl+Shift+Z or ⇧⌘Z)">
         Redo
       </button>
+
+      <div className="mx-2 h-5 w-px bg-line" />
+
+      <div role="radiogroup" aria-label="How the vector is made" className="flex rounded bg-surround p-0.5">
+        {(['trace', 'rebuild'] as const).map((id) => (
+          <button
+            key={id}
+            role="radio"
+            aria-checked={tab === id}
+            onClick={() => setTab(id)}
+            title={id === 'trace' ? 'Trace the picture exactly, shape by shape' : 'Redraw the picture as named, stacked parts, with help from Claude'}
+            className={`rounded px-2 py-0.5 ${tab === id ? 'bg-panel text-ink shadow-sm' : 'text-muted hover:text-ink'}`}
+          >
+            {id === 'trace' ? 'Trace' : 'AI rebuild'}
+          </button>
+        ))}
+      </div>
 
       <div className="mx-2 h-5 w-px bg-line" />
 

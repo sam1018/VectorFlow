@@ -3,10 +3,12 @@ import type { Usage } from '../ai/models'
 import { Cancelled } from './client'
 import type { FromRebuildWorker, RebuildOutcome, ToRebuildWorker } from './rebuildProtocol'
 
+export type ClaudeAccess = ToRebuildWorker['access']
+
 export interface RebuildRequest {
   image: RasterImage
   traced: VectorDocument
-  apiKey: string
+  access: ClaudeAccess
   model: string
   review: boolean
   onStep: (step: RebuildStep) => void
@@ -56,8 +58,8 @@ export class Rebuilder {
         finish()
         reject(new Error(event.message || 'The rebuild stopped unexpectedly.'))
       }
-      const { image, traced, apiKey, model, review } = request
-      const message: ToRebuildWorker = { type: 'run', jobId, width: image.width, height: image.height, data: image.data, traced, apiKey, model, review }
+      const { image, traced, access, model, review } = request
+      const message: ToRebuildWorker = { type: 'run', jobId, width: image.width, height: image.height, data: image.data, traced, access, model, review }
       worker.postMessage(message)
     })
   }

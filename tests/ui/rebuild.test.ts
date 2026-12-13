@@ -22,26 +22,14 @@ let scratch: string
 const pageErrors: string[] = []
 const requests: { step: string; model: string; images: number; authorized: boolean; optedIn: boolean }[] = []
 let reject = false
+/** Whether the page's own server reports Claude Code as installed. */
+let claudeCode = false
+const localRequests: { step: string; model: string; images: number; marked: boolean }[] = []
 
-/** The stand-in: answers each of the rebuild's questions as a streamed message. */
-async function anthropic(route: Route) {
-  const request = route.request()
-  const headers = await request.allHeaders()
-  const body = JSON.parse(request.postData() ?? '{}')
-  const text: string = body.messages[0].content.find((block: { type: string }) => block.type === 'text').text
-  const step = text.includes('solid objects in space') ? 'scene' : text.includes('DETAIL lines') ? 'lines' : text.includes('basic form') ? 'forms' : 'review'
-  requests.push({
-    step,
-    model: body.model,
-    images: body.messages[0].content.filter((block: { type: string }) => block.type === 'image').length,
-    authorized: (headers['authorization'] ?? headers['x-api-key'] ?? '').includes('sk-ant-test'),
-    optedIn: headers['anthropic-dangerous-direct-browser-access'] === 'true',
-  })
-  const cors = { 'access-control-allow-origin': '*' }
-  if (reject) {
-    await route.fulfill({ status: 401, contentType: 'application/json', headers: cors, body: JSON.stringify({ type: 'error', error: { type: 'authentication_error', message: 'invalid x-api-key' } }) })
-    return
-  }
+const stepOf = (text: string) => (text.includes('solid objects in space') ? 'scene' : text.includes('DETAIL lines') ? 'lines' : text.includes('basic form') ? 'forms' : 'review')
+
+/** What the stand-in answers to each question. */
+function replyTo(step: string, text: string): string {
   let reply = '{"lines":[]}'
   if (step === 'scene') {
     // Table lines read "number #rrggbb area x,y". Tell the shapes apart by colour.
@@ -60,6 +48,29 @@ async function anthropic(route: Route) {
   } else if (step === 'review') {
     reply = '{"fixes":[{"element":"square_fill","fix":"cannot_fix","other":null,"note":"Its corners are slightly rounded."}]}'
   }
+  return reply
+}
+
+/** The stand-in for Anthropic's API: answers each of the rebuild's questions as a streamed message. */
+async function anthropic(route: Route) {
+  const request = route.request()
+  const headers = await request.allHeaders()
+  const body = JSON.parse(request.postData() ?? '{}')
+  const text: string = body.messages[0].content.find((block: { type: string }) => block.type === 'text').text
+  const step = stepOf(text)
+  requests.push({
+    step,
+    model: body.model,
+    images: body.messages[0].content.filter((block: { type: string }) => block.type === 'image').length,
+    authorized: (headers['authorization'] ?? headers['x-api-key'] ?? '').includes('sk-ant-test'),
+    optedIn: headers['anthropic-dangerous-direct-browser-access'] === 'true',
+  })
+  const cors = { 'access-control-allow-origin': '*' }
+  if (reject) {
+    await route.fulfill({ status: 401, contentType: 'application/json', headers: cors, body: JSON.stringify({ type: 'error', error: { type: 'authentication_error', message: 'invalid x-api-key' } }) })
+    return
+  }
+  const reply = replyTo(step, text)
   const event = (type: string, data: object) => `event: ${type}\ndata: ${JSON.stringify({ type, ...data })}\n\n`
   const stream =
     event('message_start', { message: { id: 'msg_test', type: 'message', role: 'assistant', model: body.model, content: [], stop_reason: null, stop_sequence: null, usage: { input_tokens: 4000, output_tokens: 1 } } }) +
@@ -79,6 +90,14 @@ beforeAll(async () => {
   browser = await chromium.launch()
   const context = await browser.newContext({ viewport: { width: 1440, height: 900 } })
   await context.route('https://api.anthropic.com/**', anthropic)
+  // The page's own server would find the real Claude Code on this machine; the test decides instead.
+  await context.route('**/api/claude/status', (route) => route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ available: claudeCode, version: claudeCode ? '9.9.9 (Claude Code)' : null }) }))
+  await context.route('**/api/claude/ask', async (route) => {
+    const body = JSON.parse(route.request().postData() ?? '{}')
+    const step = stepOf(body.text)
+    localRequests.push({ step, model: body.model, images: body.pictures.length, marked: (await route.request().allHeaders())['x-vectorflow'] === '1' })
+    await route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ text: replyTo(step, body.text), inputTokens: 4000, outputTokens: 500 }) })
+  })
   page = await context.newPage()
   page.on('pageerror', (error) => pageErrors.push(error.message))
 
@@ -171,6 +190,30 @@ describe('AI rebuild in the app', () => {
     await page.getByRole('radio', { name: 'AI rebuild' }).click()
     await page.getByRole('heading', { name: 'Parts' }).waitFor()
     expect(requests.length).toBe(before)
+    expect(pageErrors).toEqual([])
+  }, TIMEOUT)
+
+  it('uses the Claude Code login when the local server offers it, with no key at all', async () => {
+    claudeCode = true
+    requests.length = 0
+    await page.reload()
+    await page.waitForLoadState('networkidle')
+    await page.setInputFiles('input[type=file]', join(scratch, 'disc.png'))
+    await page.getByText(/Traced in/).waitFor({ timeout: TIMEOUT })
+    await page.getByRole('radio', { name: 'AI rebuild' }).click()
+    await page.getByText('Using the Claude Code login on this computer.').waitFor()
+    // No key field is shown unless asked for.
+    expect(await page.getByLabel('Anthropic API key', { exact: true }).count()).toBe(0)
+    await page.getByRole('button', { name: 'Rebuild with AI' }).click()
+    await page.getByText(/Showing the AI rebuild/).waitFor({ timeout: TIMEOUT })
+    expect(localRequests.map((r) => r.step)).toEqual(['scene', 'lines', 'forms', 'review'])
+    expect(localRequests.map((r) => r.images)).toEqual([2, 2, 1, 1])
+    expect(localRequests.every((r) => r.model === 'claude-opus-5-5' && r.marked)).toBe(true)
+    // Nothing went to Anthropic directly, and no price is quoted for a plan-based run.
+    expect(requests).toEqual([])
+    expect(await page.getByText(/18,000 tokens/).count()).toBe(1)
+    expect(await page.getByText(/about \$/).count()).toBe(0)
+    expect(await page.getByRole('heading', { name: 'Parts' }).count()).toBe(1)
     expect(pageErrors).toEqual([])
   }, TIMEOUT)
 })

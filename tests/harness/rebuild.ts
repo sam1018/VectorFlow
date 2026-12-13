@@ -8,11 +8,11 @@
  * and reused on the next run unless --fresh is given, so the build and fitting steps
  * can be re-run without paying for the questions again.
  */
-import { spawnSync } from 'node:child_process'
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { basename, extname, join } from 'node:path'
 import { Resvg } from '@resvg/resvg-js'
 import sharp from 'sharp'
+import { askClaudeCli } from '../../server/claudeCli'
 import { compareImages, rebuild, rebuildStats, recommend, serializeRebuild, serializeSvg, vectorize, type Ask, type RasterImage } from '../../src/engine'
 
 const args = process.argv.slice(2)
@@ -33,24 +33,16 @@ const usage: string[] = []
 const ask: Ask = async (question) => {
   const saved = join(dir, `${question.step}.txt`)
   if (existsSync(saved) && !flags.has('--fresh')) return readFileSync(saved, 'utf8')
-  const content: unknown[] = []
+  const encoded: string[] = []
   for (const [k, picture] of question.pictures.entries()) {
     const png = await sharp(Buffer.from(picture.data), { raw: { width: picture.width, height: picture.height, channels: 4 } }).png().toBuffer()
     writeFileSync(join(dir, `${question.step}-${k}.png`), png)
-    content.push({ type: 'image', source: { type: 'base64', media_type: 'image/png', data: png.toString('base64') } })
+    encoded.push(png.toString('base64'))
   }
-  content.push({ type: 'text', text: question.text })
-  const run = spawnSync('claude', ['-p', '--model', model, '--input-format', 'stream-json', '--output-format', 'stream-json', '--verbose', '--system-prompt', question.system, '--tools', '', '--strict-mcp-config', '--setting-sources', ''], {
-    input: JSON.stringify({ type: 'user', message: { role: 'user', content } }) + '\n',
-    encoding: 'utf8',
-    maxBuffer: 1 << 28,
-  })
-  const last = JSON.parse(run.stdout.trim().split('\n').pop() ?? '{}')
-  if (run.status !== 0 || last.is_error || typeof last.result !== 'string') throw new Error(`The model call for "${question.step}" failed: ${run.stderr.slice(0, 300) || JSON.stringify(last).slice(0, 300)}`)
-  const u = last.usage ?? {}
-  usage.push(`${question.step}: ${(u.input_tokens ?? 0) + (u.cache_creation_input_tokens ?? 0) + (u.cache_read_input_tokens ?? 0)} tokens in, ${u.output_tokens ?? 0} out, ${Math.round((last.duration_ms ?? 0) / 1000)}s, $${Number(last.total_cost_usd ?? 0).toFixed(2)}`)
-  writeFileSync(saved, last.result)
-  return last.result
+  const answer = await askClaudeCli({ model, system: question.system, text: question.text, pictures: encoded })
+  usage.push(`${question.step}: ${answer.inputTokens} tokens in, ${answer.outputTokens} out`)
+  writeFileSync(saved, answer.text)
+  return answer.text
 }
 
 const image = await load(file)

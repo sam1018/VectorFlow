@@ -9,7 +9,8 @@ export type ToRebuildWorker = {
   data: Uint8ClampedArray
   /** The trace of the same image. */
   traced: VectorDocument
-  apiKey: string
+  /** How Claude is reached: through this page's local server, or directly with the user's key. */
+  access: { via: 'local' } | { via: 'key'; apiKey: string }
   model: string
   review: boolean
 }

@@ -1,8 +1,9 @@
 import { create } from 'zustand'
 import { documentStats, PRESETS, toVectorDocument, type Params, type Recommendation, type RebuildStep, type RGBA, type Similarity, type StageId, type VectorDocument, type VectorResult } from '../engine'
 import { forgetKey, loadKey, saveKey } from '../ai/key'
+import { localStatus, type LocalStatus } from '../ai/local'
 import { DEFAULT_MODEL, type Usage } from '../ai/models'
-import { Rebuilder } from '../worker/rebuildClient'
+import { Rebuilder, type ClaudeAccess } from '../worker/rebuildClient'
 import type { RebuildOutcome } from '../worker/rebuildProtocol'
 import { DEFAULT_EXPORT, type ExportOptions } from '../export/exportSvg'
 import { Cancelled, Vectorizer } from '../worker/client'
@@ -56,6 +57,8 @@ export interface RebuildState {
   usage: Usage
   /** The model the current or last run used. */
   model: string
+  /** How the current or last run reached Claude. */
+  via: 'local' | 'key'
   /** Milliseconds the last finished run took. */
   elapsed: number
   outcome: RebuildOutcome | null
@@ -63,7 +66,7 @@ export interface RebuildState {
   result: VectorResult | null
 }
 
-const NO_REBUILD: RebuildState = { status: 'idle', step: null, error: null, usage: { inputTokens: 0, outputTokens: 0 }, model: DEFAULT_MODEL, elapsed: 0, outcome: null, result: null }
+const NO_REBUILD: RebuildState = { status: 'idle', step: null, error: null, usage: { inputTokens: 0, outputTokens: 0 }, model: DEFAULT_MODEL, via: 'local', elapsed: 0, outcome: null, result: null }
 
 /** The preset entry that lets the engine choose settings from the image. */
 export const AUTO = 'auto'
@@ -122,6 +125,10 @@ interface State {
   /** The user's Anthropic API key, or null when none has been entered. */
   apiKey: string | null
   keyRemembered: boolean
+  /** Whether this page's server can reach Claude Code on this computer. Null while finding out. */
+  claudeLocal: LocalStatus | null
+  /** Use the API key even though Claude Code is available. */
+  preferKey: boolean
   rebuildModel: string
   rebuildReview: boolean
 
@@ -247,6 +254,8 @@ export const useStudio = create<State>((set, get) => {
   rebuild: NO_REBUILD,
   apiKey: storedKey?.key ?? null,
   keyRemembered: storedKey?.remembered ?? false,
+  claudeLocal: null,
+  preferKey: false,
   rebuildModel: DEFAULT_MODEL,
   rebuildReview: true,
 
@@ -270,16 +279,17 @@ export const useStudio = create<State>((set, get) => {
   },
 
   runRebuild() {
-    const { source, traceResult, apiKey, rebuildModel, rebuildReview } = get()
-    if (!source || !traceResult || !apiKey) return
+    const { source, traceResult, rebuildModel, rebuildReview } = get()
+    const access = claudeAccess(get())
+    if (!source || !traceResult || !access) return
     const started = performance.now()
     const previous = get().rebuild
-    set({ rebuild: { ...previous, status: 'running', step: null, error: null, usage: { inputTokens: 0, outputTokens: 0 }, model: rebuildModel } })
+    set({ rebuild: { ...previous, status: 'running', step: null, error: null, usage: { inputTokens: 0, outputTokens: 0 }, model: rebuildModel, via: access.via } })
     rebuilder
       .run({
         image: source.image,
         traced: traceResult.doc,
-        apiKey,
+        access,
         model: rebuildModel,
         review: rebuildReview,
         onStep: (step) => set({ rebuild: { ...get().rebuild, step } }),
@@ -504,6 +514,19 @@ export const STAGE_LABELS: Record<StageId, string> = {
   fit: 'Fitting curves',
   assemble: 'Building shapes',
 }
+
+/**
+ * How a rebuild would reach Claude right now: the Claude Code login on this computer
+ * when the local server offers it, otherwise the user's API key. Null when neither
+ * is ready.
+ */
+export function claudeAccess(state: Pick<State, 'claudeLocal' | 'preferKey' | 'apiKey'>): ClaudeAccess | null {
+  if (state.claudeLocal?.available && !(state.preferKey && state.apiKey)) return { via: 'local' }
+  return state.apiKey ? { via: 'key', apiKey: state.apiKey } : null
+}
+
+// Find out once whether the page's own server can reach Claude Code.
+if (typeof window !== 'undefined') void localStatus().then((claudeLocal) => useStudio.setState({ claudeLocal }))
 
 /** True when the picture on screen is the AI rebuild rather than a plain trace. */
 export function showingRebuild(state: Pick<State, 'result' | 'rebuild'>): boolean {

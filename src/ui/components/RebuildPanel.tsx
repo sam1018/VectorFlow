@@ -2,14 +2,15 @@ import { useState, type ReactNode } from 'react'
 import { looksLikeKey } from '../../ai/key'
 import { costOf, MODELS } from '../../ai/models'
 import type { RebuildStep } from '../../engine'
-import { REBUILD_STEP_LABELS, showingRebuild, useStudio } from '../store'
+import { claudeAccess, REBUILD_STEP_LABELS, showingRebuild, useStudio } from '../store'
 
 const STEPS: RebuildStep[] = ['shapes', 'scene', 'lines', 'forms', 'build', 'fit', 'review', 'apply']
 
 /** The left panel in AI rebuild mode: the key, the model, the run and what came of it. */
 export function RebuildPanel() {
   const hasTrace = useStudio((s) => s.traceResult !== null)
-  const apiKey = useStudio((s) => s.apiKey)
+  const access = useStudio((s) => claudeAccess(s)?.via ?? null)
+  const checking = useStudio((s) => s.claudeLocal === null)
   const rebuild = useStudio((s) => s.rebuild)
   const model = useStudio((s) => s.rebuildModel)
   const review = useStudio((s) => s.rebuildReview)
@@ -34,7 +35,7 @@ export function RebuildPanel() {
         </p>
       </Section>
 
-      <KeySection />
+      <AccessSection />
 
       <Section title="Model">
         <select
@@ -51,7 +52,10 @@ export function RebuildPanel() {
           ))}
         </select>
         <p className="text-muted">
-          {choice.note}. ${choice.inputPrice} per million tokens in, ${choice.outputPrice} out, billed by Anthropic to your key.
+          {choice.note}.{' '}
+          {access === 'local'
+            ? 'Runs count against the limits of the Claude plan you are signed in to.'
+            : `$${choice.inputPrice} per million tokens in, $${choice.outputPrice} out, billed by Anthropic to your key.`}
         </p>
         <label className="flex items-center gap-2">
           <input type="checkbox" checked={review} disabled={running} onChange={(event) => set({ rebuildReview: event.target.checked })} />
@@ -61,8 +65,8 @@ export function RebuildPanel() {
 
       <Section title="Run">
         <p className="text-muted">
-          On the drawings tested so far a run with Claude Opus 5.5 took 3 to 7 minutes and cost $0.40 to $0.70. Larger or busier pictures take
-          longer and cost more.
+          On the drawings tested so far a run with Claude Opus 5.5 took 3 to 7 minutes{access === 'local' ? '' : ' and cost $0.40 to $0.70'}. Larger or
+          busier pictures take longer{access === 'local' ? '' : ' and cost more'}.
         </p>
         {running ? (
           <button onClick={cancel} className="rounded border border-line px-3 py-1.5 hover:bg-raised">
@@ -71,14 +75,14 @@ export function RebuildPanel() {
         ) : (
           <button
             onClick={run}
-            disabled={!hasTrace || !apiKey}
+            disabled={!hasTrace || !access}
             className="rounded bg-accent px-3 py-1.5 font-medium text-white disabled:cursor-not-allowed disabled:opacity-50"
           >
             {rebuild.result ? 'Rebuild again' : 'Rebuild with AI'}
           </button>
         )}
-        {!apiKey && <p className="text-muted">Enter an API key above to run a rebuild.</p>}
-        {apiKey && !hasTrace && <p className="text-muted">Open an image first.</p>}
+        {!access && !checking && <p className="text-muted">Sign in to Claude Code or enter an API key above to run a rebuild.</p>}
+        {access && !hasTrace && <p className="text-muted">Open an image first.</p>}
         {(running || rebuild.status === 'done') && (
           <ol className="flex flex-col gap-1" aria-label="Rebuild steps">
             {STEPS.filter((step) => review || (step !== 'review' && step !== 'apply')).map((step) => {
@@ -96,7 +100,8 @@ export function RebuildPanel() {
         )}
         {(running || rebuild.status === 'done') && rebuild.usage.inputTokens > 0 && (
           <p className="num text-muted">
-            {(rebuild.usage.inputTokens + rebuild.usage.outputTokens).toLocaleString()} tokens, about ${costOf(rebuild.model, rebuild.usage).toFixed(2)}
+            {(rebuild.usage.inputTokens + rebuild.usage.outputTokens).toLocaleString()} tokens
+            {rebuild.via === 'key' ? `, about $${costOf(rebuild.model, rebuild.usage).toFixed(2)}` : ''}
             {running ? ' so far' : ''}
           </p>
         )}
@@ -105,7 +110,7 @@ export function RebuildPanel() {
             The rebuild failed: {rebuild.error}
           </p>
         )}
-        {rebuild.status === 'cancelled' && <p className="text-muted">Cancelled. Anything already sent to Claude is still billed.</p>}
+        {rebuild.status === 'cancelled' && <p className="text-muted">Cancelled. Anything already sent to Claude still counts.</p>}
       </Section>
 
       {rebuild.outcome && (
@@ -147,6 +152,53 @@ export function RebuildPanel() {
         </Section>
       )}
     </aside>
+  )
+}
+
+/** How Claude is reached: the Claude Code login on this computer when there is one, otherwise an API key. */
+function AccessSection() {
+  const local = useStudio((s) => s.claudeLocal)
+  const preferKey = useStudio((s) => s.preferKey)
+  const hasKey = useStudio((s) => s.apiKey !== null)
+  const set = useStudio((s) => s.set)
+  if (local === null) {
+    return (
+      <Section title="Claude access">
+        <p className="text-muted">Looking for Claude Code on this computer…</p>
+      </Section>
+    )
+  }
+  if (!local.available) {
+    return (
+      <>
+        <Section title="Claude access">
+          <p className="text-muted">
+            Claude Code was not found on the computer serving this page. Install it and sign in to use your Claude login, or use an API key
+            below.
+          </p>
+        </Section>
+        <KeySection />
+      </>
+    )
+  }
+  return (
+    <>
+      <Section title="Claude access">
+        <p>
+          {preferKey && hasKey ? 'Using your API key.' : 'Using the Claude Code login on this computer.'}
+          <span className="text-muted"> Claude Code {local.version}.</span>
+        </p>
+        <p className="text-muted">
+          Questions go through this page's local server to the Claude Code tool, under the account it is signed in to. If it is not signed in,
+          run <span className="num">claude</span> in a terminal first.
+        </p>
+        <label className="flex items-center gap-2">
+          <input type="checkbox" checked={preferKey} onChange={(event) => set({ preferKey: event.target.checked })} />
+          Use an Anthropic API key instead
+        </label>
+      </Section>
+      {preferKey && <KeySection />}
+    </>
   )
 }
 

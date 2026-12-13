@@ -294,21 +294,23 @@ export function buildRebuild(input: BuildInput): BuildResult {
     }
   }
 
-  // An outline pixel far from the object it was labelled for runs along some other object
-  // (one traced shape can follow the edge of two crossed arms). It goes to the nearest
-  // object of its group; between two equally near, to the one in front.
-  for (const group of groupOrder) {
-    const objects = fills().filter((e) => e.group === group && area(maskOf(e.name)) > 0)
-    if (objects.length < 2) continue
+  // An outline pixel far from the object it was labelled for runs along some other object.
+  // One traced shape can follow the edge of two crossed arms, or, where every outline in a
+  // drawing is one colour, hold the outlines of everything. Such a pixel goes to the
+  // nearest object; between objects equally near, to the one in front.
+  {
+    const objects = fills().filter((e) => area(maskOf(e.name)) > 0)
+    const stacking = (name: string) => groupRank(find(name)!.group) * 10000 + objectOrder.indexOf(name)
     const far = objects.map((o) => {
       const outside = new Uint8Array(N).fill(1)
       const surface = maskOfAll([o.name, ...childrenOf(o.name, false)])
       for (let p = 0; p < N; p++) if (surface[p]) outside[p] = 0
       return distance(outside, frame, false)
     })
-    for (let p = 0; p < N; p++) {
+    const made = new Map<string, Element>()
+    for (let p = 0; p < N && objects.length > 1; p++) {
       const e = find(at[p])
-      if (!e || e.role !== 'outline' || e.group !== group || !e.of) continue
+      if (!e || e.role !== 'outline' || !e.of) continue
       const own = objects.findIndex((o) => o.name === e.of)
       if (own < 0) continue
       let nearest = Infinity
@@ -317,11 +319,15 @@ export function buildRebuild(input: BuildInput): BuildResult {
       let best = -1
       for (let k = 0; k < objects.length; k++) {
         if (far[k][p] > nearest + 5) continue
-        if (best < 0 || objectOrder.indexOf(objects[k].name) > objectOrder.indexOf(objects[best].name)) best = k
+        if (best < 0 || stacking(objects[k].name) > stacking(objects[best].name)) best = k
       }
-      const target = elements.find((o) => o.role === 'outline' && o.of === objects[best].name) ?? add({ name: `${stem(objects[best].name)}_outline`, role: 'outline', of: objects[best].name, group, shapes: [], colorFrom: e.name })
+      const to = objects[best]
+      let target = made.get(to.name) ?? elements.find((o) => o.role === 'outline' && o.of === to.name)
+      if (!target) target = add({ name: `${stem(to.name)}_outline`, role: 'outline', of: to.name, group: to.group, shapes: [], colorFrom: e.name })
+      made.set(to.name, target)
       at[p] = target.name
     }
+    if (made.size) notes.push(`Outline pixels shared out among ${made.size} objects they run along`)
   }
 
   // Splitting a traced shape that holds two objects. The objects between them show as

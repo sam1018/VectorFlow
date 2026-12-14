@@ -182,7 +182,7 @@ Potential use cases include:
 - Ambiguous shape boundaries.
 - Graphics with meaningful visual structures that are difficult to segment mathematically.
 
-The AI should interpret the image and produce structured SVG geometry, paths, and gradient definitions.
+The AI should interpret the image; the result must be structured SVG geometry. (As built: the model names the parts and says how they stack, and the engine works out every path from the traced pixels, since model-written coordinates proved unreliable.)
 
 Important requirements:
 
@@ -191,8 +191,8 @@ Important requirements:
 - Do not execute arbitrary generated scripts or external references.
 - Keep the AI integration modular so other vision providers can be supported later.
 - Handle API failures gracefully and preserve the standard local vectorization workflow.
-- Never expose API secrets inside publicly accessible frontend code.
-- Use a secure backend API route or equivalent server-side integration for Anthropic requests.
+- Never ship a credential of the project's own inside frontend code.
+- Reach Claude with the user's own access: the Claude Code login on the machine serving the app, through that server, or the user's own Anthropic API key entered in the app and sent only to Anthropic. No project-run backend is required. (Revised: the brief first asked for a secure backend route; the app is used locally for now, and neither route exposes a project credential.)
 - Do not silently claim that AI reconstruction is equivalent to mathematically accurate tracing.
 
 The application must remain fully useful without AI access or an API key.
@@ -467,10 +467,10 @@ Use the following technology stack:
 - WebAssembly where it provides meaningful performance benefits.
 - Modular image processing and geometry algorithms.
 
-**Optional Backend**
-- A lightweight backend for AI-assisted reconstruction.
-- Secure Anthropic API integration.
-- Server-side API key management.
+**Claude access for AI-assisted reconstruction**
+- Endpoints on the app's own local server that pass questions to the Claude Code tool on the same machine.
+- As an alternative, the user's own Anthropic API key, used directly from the browser.
+- No project-run backend and no server-side key management. (Revised from an optional backend.)
 
 ## 5.1 Image Processing Architecture
 
@@ -662,7 +662,7 @@ Follow this implementation priority:
 - Fidelity and complexity comparison.
 
 **Phase 6 — Optional AI Integration**
-- Secure backend API.
+- Claude access through the local server or the user's own key.
 - Anthropic Claude Vision integration.
 - AI reconstruction workflow.
 - SVG validation and sanitization.

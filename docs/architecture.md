@@ -29,8 +29,11 @@ src/
     model/       VectorDocument types, params, presets
     svg/         serializer
     metrics/     similarity and geometric error
+    rebuild/     AI rebuild: shape map, questions, builder, fitting (added after v1)
+  ai/            reaching Claude: local server client, API-key client, models
   worker/        message protocol, job runner, stage cache
   ui/            React app: panels, canvas, store
+server/          dev and preview server endpoints that pass questions to Claude Code
 tests/
   corpus/        ground-truth SVGs and real-world rasters
   engine/        stage unit tests and corpus acceptance tests
@@ -39,7 +42,7 @@ docs/
 
 `src/engine` gets its own `tsconfig` with `lib: ["ES2022"]` and no DOM types, so an accidental DOM dependency fails to compile. This is what keeps the engine independently testable.
 
-Tooling: Vite, React, TypeScript, Tailwind CSS, Zustand for state, Vitest for tests, `@resvg/resvg-js` (dev only) to rasterize SVGs in Node, SVGO for minified export.
+Tooling: Vite, React, TypeScript, Tailwind CSS, Zustand for state, Vitest for tests, `@resvg/resvg-js` (dev only) to rasterize SVGs in Node, SVGO for minified export, and, since the AI rebuild, `@anthropic-ai/sdk` for the API-key route to Claude.
 
 ### 2.1 Third-party library policy
 
@@ -276,10 +279,11 @@ Corpus tests run in Vitest under Node and in CI on every push. A metrics table i
 |---|---|---|
 | Five strategies | Flat, Gradient-aware, Auto; High-Fidelity is a preset | The pipeline is one adaptive path; separate strategies would duplicate it |
 | Line-art strategy | Filled outlines only | Centreline tracing is a separate algorithm (skeletonization and stroke fitting) |
-| AI reconstruction producing geometry | Deferred; planned as an advisor for strategy choice and shape naming | Model-generated paths are approximate and cannot meet the fidelity targets |
+| AI reconstruction producing geometry | Not in v1. Built afterwards as the AI rebuild, in which the model names and orders the traced shapes and the engine works out all geometry; see "After v1: AI rebuild" | Model-generated paths are approximate and cannot meet the fidelity targets |
+| Anthropic requests through a secure backend | No backend. Claude is reached through the Claude Code login on the machine serving the app, or directly with the user's own API key | The app is used locally for now, and neither route puts a credential of the project's in the frontend |
 | Overlapping controls | Seven sliders, three toggles | One control per parameter, so each has a visible, distinct effect |
 | Rename, reorder, merge colours, lock colours | Deferred | Needs stable shape identity across reruns, which v1 does not have |
-| Meaningful `<g>` groups | Single artwork group in paint order | Semantic grouping needs the advisor or heuristics not yet designed |
+| Meaningful `<g>` groups | Single artwork group in paint order for a trace; named groups and named parts in an AI rebuild | Semantic grouping needs a model's reading of the picture |
 | OpenCV.js, Potrace, Paper.js as candidate dependencies | Not used in the core pipeline; VTracer and Potrace are used as test baselines | None of them supports gradient fitting or shared boundaries, and those cannot be added from outside (section 2.1) |
 | WebAssembly | Not in v1 | Decide from profiling, not in advance |
 | Testing in the last phase | First milestone | The engine is the product and needs a measurable target from day one |
@@ -294,7 +298,7 @@ Corpus tests run in Vitest under Node and in CI on every push. A metrics table i
 | M3 (done) | Studio: import, worker, controls, compare modes, X-Ray, statistics | Every control changes real output; the UI stays responsive during runs |
 | M4 (done) | Export, quality inspector, run snapshots | Exports pass the independent render check |
 | M5 (done) | Auto mode, presets, large-image and performance hardening | Speed targets met; Auto picks the expected preset across the corpus |
-| Later | Centreline line art, AI advisor, layer editing, elliptical and focal radial gradients, WebAssembly | |
+| Later | Centreline line art and AI assistance (both since built; see section 13), layer editing, elliptical and focal radial gradients, WebAssembly | |
 
 ## 12. Risks
 
@@ -536,7 +540,7 @@ Output quality was unchanged by this. The plan's targets were stated for 1024×1
 
 ### Where v1 stands
 
-All six milestones are done. Deferred from the start and still not built: AI assistance, renaming and reordering shapes, semantic grouping. Centreline line art was deferred too and has since been built; see "After v1: line art". Planned and dropped or not reached, each noted under its milestone: quality levels, general stacking, a crossing check between fitted edges, selecting shapes by clicking the canvas, a difference view, and testing in browsers other than Chromium. The largest weakness in the evidence is the test set: thirteen synthetic cases and four real images, three of which cannot be published.
+All six milestones are done. Deferred from the start and still not built: renaming and reordering shapes. Centreline line art, AI assistance and semantic grouping were deferred too and have since been built; see "After v1: line art" and "After v1: AI rebuild". Planned and dropped or not reached, each noted under its milestone: quality levels, general stacking, a crossing check between fitted edges, selecting shapes by clicking the canvas, a difference view, and testing in browsers other than Chromium. The largest weakness in the evidence is the test set: thirteen synthetic cases and four real images, three of which cannot be published.
 
 ### After v1: undo, redo and shape-change warnings
 
@@ -656,3 +660,43 @@ By eye the change is far larger than these similarity figures suggest: crisp bla
 - *Coloured or toned paper, several inks, or pencil shading* are untested and probably handled poorly by a two-colour assumption.
 
 **Also fixed here.** The app wrote out the SVG text twice per result, once for the canvas and once for the inspector. On a large trace this occasionally stalled the page for just over a quarter of a second, which the responsiveness test caught. It is now written once and shared. Test files also run one at a time, so that the responsiveness check is not skewed by other tests using the processor. The other cost was the quality measurement, which drew the whole SVG at the image's full size on the main thread. For images over one megapixel it now compares at about one megapixel, so the Quality panel's figures for large images are measured at reduced size, not at the source's own size as milestone 4 describes.
+
+### After v1: AI rebuild
+
+A trace is exact and hard to edit: the cartoon boy comes out as 245 abutting shapes with outlines as filled regions. An illustrator builds the same picture from a few dozen named parts, each drawn whole and overlapping, with outlines as strokes. The AI rebuild produces that second kind of drawing. It is a mode beside Trace, not a replacement, and it says in the interface that it is a redrawing and less exact.
+
+**Who does what.** The model says what things are and how many; it is never asked where anything is. Every coordinate comes from the traced pixels. This is the reason the brief's "AI produces SVG geometry" was not built as written: models were reliable at naming and ordering, and unreliable at positions.
+
+**Pipeline** (`src/engine/rebuild`, pure like the rest of the engine):
+
+1. *Shape map* (`shapeMap.ts`). Which traced shape covers each pixel, and a table of the shapes. One-colour shapes are cut where they neck, and where outlines share a colour with some fills, the solid areas are cut out of the web of lines.
+2. *Questions* (`describe.ts`, `prompts.ts`, `answers.ts`). The model sees crops of the original beside the same crops as numbered shapes, and answers three questions: which shapes make up which object and which object hides which; what each detail line is and how many strokes it has; what basic form each part has. Answers are checked entry by entry and unusable entries dropped.
+3. *Check* (`check.ts`). The description is tested against the shapes before anything is built: large shapes left out, one object holding clearly different colours, a broad area called a line, stacking that goes in a circle. On failure the model is asked once more with the problems listed.
+4. *Build* (`build.ts`, `trace.ts`). Objects are stacked so each is above what it hides, drawn whole under whatever covers them, and outlined with a stroke on their own path. A shape listed in two objects (a sandal's sole and strap) is cut between them. Line weights and colours snap to the few the drawing uses.
+5. *Fit* (`fit.ts`). Each path is redrawn against the layers above and below it and moved to match the picture; curves the picture does not need are merged; an expected ellipse or corner-free curve is kept only where the picture agrees.
+6. *Review* (`pipeline.ts`). The model sees the original beside the result and lists defects as fixes from a fixed vocabulary. The fixes are applied and kept only if the drawing does not move away from the picture.
+
+**Reaching Claude.** There is no VectorFlow backend. When the app is served by its own dev or preview server, `server/claudePlugin.ts` adds two local endpoints that pass each question to the Claude Code command-line tool, which answers under the account it is signed in to. They refuse requests that do not come from the page they serve. Where those endpoints are absent, or by choice, the user's own Anthropic API key is used directly from the browser through the official SDK. This departs from the brief, which asked for a backend route; see section 10.
+
+**In the studio.** A Trace / AI rebuild switch. The rebuilt drawing is converted to a `VectorDocument` for display, so the canvas, X-Ray, quality measure, snapshots and undo work on it unchanged; export writes the rebuilt document itself, with named groups and true ellipses. The parts list is at the top of the right panel. The user can correct the result by picking a correction on a part or by writing a note, which the model turns into the same fixes; applying rebuilds from the answers already given.
+
+**Results** with Claude Opus 5.5, similarity over the whole image:
+
+| Image | Trace | Rebuild | Rebuild similarity |
+|---|---|---|---|
+| cartoon-boy-arms-crossed | 245 shapes, 2,389 anchors | about 80 parts, 465 anchors | 0.985 to 0.986 over five runs |
+| cartoon-robot | 96 shapes, 780 anchors | 123 parts, 488 anchors | 0.972 |
+| cartoon-policeman | 28 shapes, 326 anchors | 42 to 49 parts, 260 to 310 anchors | 0.914 to 0.917 over four runs |
+
+The trace scores about 0.99 on all three. A run takes three to seven minutes and four questions.
+
+**Weaknesses.**
+
+- *Evidence.* The rules were developed on one drawing and checked on two more. Three further test images, one with gradients, have not been run.
+- *The model's answers vary.* The same picture is described differently on each run. The checks, the second ask and the option to try twice reduce the effect; the second ask and try-twice have only been exercised with stand-in answers.
+- *Heavy, brush-like outlines.* On the policeman they are now the right weight, but the hand's outline is uneven and similarity is the lowest of the three.
+- *Gradients are flattened.* Every part is one colour.
+- *Straight-edged shapes are slightly rounded,* because outlines are smoothed for cartoon forms.
+- *Speed.* Building and fitting take about two minutes in the browser, before any waiting on the model.
+- *Live coverage.* The Claude Code route has completed one real run from the app. The API-key route and the note-reading correction have only been tested against stand-ins.
+

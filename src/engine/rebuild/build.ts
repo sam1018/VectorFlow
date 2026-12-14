@@ -283,12 +283,17 @@ export function buildRebuild(input: BuildInput): BuildResult {
 
   // An outline shape that also holds detail strokes is shared out by depth: what lies well
   // inside the object is the detail line, what runs along its edge stays outline.
+  // How heavy the drawing's outlines are. Several distances below are judged against it.
+  const typical = lineWidth(maskOfAll(elements.filter((e) => e.role === 'outline').map((e) => e.name)))
+  // "Well inside" means further in than an outline is wide: the inner half of a heavy
+  // outline is still outline.
+  const inside = Math.max(6, typical * 1.25)
   for (const fill of new Set(borrowed.map((b) => b.fill))) {
     const depth = distance(maskOfAll([fill, ...childrenOf(fill, true)]), frame)
     const wanted = new Map(borrowed.filter((b) => b.fill === fill).map((b) => [b.shape, b.line]))
     for (let p = 0; p < N; p++) {
       const line = wanted.get(shapeAt(p))
-      if (!line || depth[p] <= 6 || find(at[p])?.role !== 'outline') continue
+      if (!line || depth[p] <= inside || find(at[p])?.role !== 'outline') continue
       find(line)!.colorFrom ??= at[p]
       at[p] = line
     }
@@ -309,7 +314,6 @@ export function buildRebuild(input: BuildInput): BuildResult {
     })
     // How close counts as "running along" depends on how heavy the drawing's outlines are:
     // a pixel in the far half of a thick outline is still that outline.
-    const typical = lineWidth(maskOfAll(elements.filter((e) => e.role === 'outline').map((e) => e.name)))
     const slack = Math.max(5, typical + 1)
     const reach = Math.max(6, typical * 1.5)
     const made = new Map<string, Element>()
@@ -617,8 +621,12 @@ export function buildRebuild(input: BuildInput): BuildResult {
   if (strokes.length) {
     const median = (v: number[]) => v.slice().sort((a, b) => a - b)[v.length >> 1]
     const outlines = strokes.filter((d) => d.element.role === 'outline')
-    const main = Math.round(median((outlines.length ? outlines : strokes).map((d) => d.element.stroke!.width)) * 2) / 2
-    const fineOnes = strokes.filter((d) => d.element.stroke!.width < 0.72 * main)
+    // The main weight is the outlines' weight measured over the whole drawing, before they were
+    // shared out among objects: a part's share of an outline is often narrower than the outline.
+    const main = Math.round((typical > 0 ? typical : median((outlines.length ? outlines : strokes).map((d) => d.element.stroke!.width))) * 2) / 2
+    // Only detail lines can be fine. An object's outline is the main weight by definition.
+    const isFine = (d: Drawn) => d.element.role !== 'outline' && d.element.stroke!.width < 0.72 * main
+    const fineOnes = strokes.filter(isFine)
     const fine = fineOnes.length ? Math.round(median(fineOnes.map((d) => d.element.stroke!.width)) * 2) / 2 : Math.round(main * 0.6 * 2) / 2
     const clusters: { sum: number[]; weight: number; members: Drawn[] }[] = []
     for (const d of strokes.slice().sort((a, b) => b.anchors - a.anchors)) {
@@ -647,7 +655,7 @@ export function buildRebuild(input: BuildInput): BuildResult {
     }
     for (const d of strokes) {
       const wantsFine = thinner.has(d.element.id) || thinner.has(d.element.id.replace(/_edge$/, ''))
-      d.element.stroke = { width: wantsFine || d.element.stroke!.width < 0.72 * main ? fine : main }
+      d.element.stroke = { width: wantsFine || isFine(d) ? fine : main }
     }
   }
 

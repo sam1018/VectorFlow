@@ -69,8 +69,40 @@ export function Inspector() {
   }, [doc])
   const shownSnapshot = snapshots.find((s) => s.result === result && s.edits === edits && s.hideBackground === hideBackground)
 
+  // The list of parts or shapes. An AI rebuild's parts are what it is for, so there the list
+  // comes first and takes most of the panel; a trace's numbered shapes stay at the end.
+  const list = doc && (
+        <section className={`flex flex-col border-b border-line last:border-b-0 ${rebuilt ? 'h-[55vh] min-h-56 shrink-0 max-md:h-auto' : 'min-h-0 flex-1'}`}>
+          <h2 className="flex items-baseline gap-2 px-3 pb-2 pt-3 text-[12px] font-semibold">
+            {rebuilt ? 'Parts' : 'Shapes'}
+            <span className="num font-normal text-muted">{doc.shapes.length.toLocaleString()}</span>
+          </h2>
+          <ul className="scroll-thin min-h-32 flex-1 overflow-y-auto pb-2 max-md:max-h-80" aria-label={rebuilt ? 'Parts, front to back' : 'Shapes, front to back'}>
+            {/* Front to back, as in a layers panel. */}
+            {[...doc.shapes].reverse().slice(0, MAX_LISTED).map((shape, index) => (
+              <ShapeRow
+                key={shape.id}
+                shape={shape}
+                name={rebuilt ? shape.id.replace(/_/g, ' ') : shape.role === 'background' ? 'Background' : `${shape.stroke ? 'Line' : 'Shape'} ${doc.shapes.length - index}`}
+                gradient={shape.fill.kind === 'gradient' ? doc.gradients[shape.fill.ref] : null}
+                selected={selected === shape.id}
+                onSelect={() => set({ selected: selected === shape.id ? null : shape.id })}
+                onToggle={(visible) => editShape(shape.id, { visible })}
+                onColor={(color) => editShape(shape.id, { color })}
+              />
+            ))}
+          </ul>
+          {doc.shapes.length > MAX_LISTED && (
+            <p className="border-t border-line px-3 py-2 text-muted">
+              Showing the front {MAX_LISTED} of {doc.shapes.length.toLocaleString()} shapes. Raise Detail or Region merging for fewer.
+            </p>
+          )}
+        </section>
+  )
+
   return (
     <aside className="scroll-thin flex w-64 shrink-0 flex-col overflow-y-auto border-l border-line bg-panel max-md:w-full max-md:overflow-visible max-md:border-l-0 max-md:border-t">
+      {rebuilt && list}
       <Section title="Image">
         {source ? (
           <Rows>
@@ -157,31 +189,7 @@ export function Inspector() {
         </Section>
       )}
 
-      {doc && (
-        <section className="flex min-h-0 flex-1 flex-col border-b border-line last:border-b-0">
-          <h2 className="px-3 pb-2 pt-3 text-[12px] font-semibold">{rebuilt ? 'Parts' : 'Shapes'}</h2>
-          <ul className="scroll-thin min-h-32 flex-1 overflow-y-auto pb-2 max-md:max-h-80">
-            {/* Front to back, as in a layers panel. */}
-            {[...doc.shapes].reverse().slice(0, MAX_LISTED).map((shape, index) => (
-              <ShapeRow
-                key={shape.id}
-                shape={shape}
-                name={rebuilt ? shape.id.replace(/_/g, ' ') : shape.role === 'background' ? 'Background' : `${shape.stroke ? 'Line' : 'Shape'} ${doc.shapes.length - index}`}
-                gradient={shape.fill.kind === 'gradient' ? doc.gradients[shape.fill.ref] : null}
-                selected={selected === shape.id}
-                onSelect={() => set({ selected: selected === shape.id ? null : shape.id })}
-                onToggle={(visible) => editShape(shape.id, { visible })}
-                onColor={(color) => editShape(shape.id, { color })}
-              />
-            ))}
-          </ul>
-          {doc.shapes.length > MAX_LISTED && (
-            <p className="border-t border-line px-3 py-2 text-muted">
-              Showing the front {MAX_LISTED} of {doc.shapes.length.toLocaleString()} shapes. Raise Detail or Region merging for fewer.
-            </p>
-          )}
-        </section>
-      )}
+      {!rebuilt && list}
     </aside>
   )
 }

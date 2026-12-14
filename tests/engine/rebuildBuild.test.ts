@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { buildRebuild, checkScene, elementsOf, rebuild, shapeMapFromIds, type Ask, type Question, type RasterImage, type RebuildElement, type Scene, type VectorDocument } from '../../src/engine'
+import { buildRebuild, checkScene, elementsOf, fixesFromNote, rebuild, rebuildWithFixes, shapeMapFromIds, type Ask, type Question, type RasterImage, type RebuildElement, type Scene, type VectorDocument } from '../../src/engine'
 import { area } from '../../src/engine/rebuild/masks'
 import { fillMask } from '../../src/engine/rebuild/raster'
 
@@ -222,3 +222,54 @@ describe('a rebuild that copes with a poor answer', () => {
     expect(result.fixes[0].note).toMatch(/made the drawing worse/)
   })
 })
+
+describe('corrections from the user', () => {
+  const loop = (points: [number, number][]) => ({ start: { x: points[0][0], y: points[0][1] }, segs: points.slice(1).concat([points[0]]).map(([x, y]) => ({ t: 'L' as const, x, y })) })
+  const circle = (r: number) => loop(Array.from({ length: 48 }, (_, k) => [55 + r * Math.cos((k * Math.PI) / 24), 50 + r * Math.sin((k * Math.PI) / 24)] as [number, number]))
+  const shape = (id: string, sp: ReturnType<typeof loop>, role: 'artwork' | 'background' = 'artwork') => ({ id, fill: { kind: 'flat' as const, color: { r: 0, g: 0, b: 0, a: 1 } }, subpaths: [sp], role, visible: true, approximated: false, fitError: { max: 0, rms: 0 } })
+  const traced: VectorDocument = { width: W, height: H, gradients: [], shapes: [shape('bg', loop([[0, 0], [W, 0], [W, H], [0, H]]), 'background'), shape('ring', circle(30)), shape('disc', circle(26)), shape('square', loop([[70, 30], [105, 30], [105, 70], [70, 70]]))] }
+  const answers = {
+    scene: { elements: [{ name: 'disc_fill', role: 'fill' as const, of: null, group: 'back', shapes: [2] }, { name: 'disc_outline', role: 'outline' as const, of: 'disc_fill', group: 'back', shapes: [1] }, { name: 'square_fill', role: 'fill' as const, of: null, group: 'front', shapes: [3] }], hides: [['square_fill', 'disc_fill']] as [string, string][] },
+    lines: [],
+    forms: new Map(),
+  }
+
+  it('builds again from the answers already given, with the corrections applied and no questions asked', () => {
+    const steps: string[] = []
+    const plain = rebuildWithFixes(image, traced, answers, [], (s) => steps.push(s))
+    expect(steps).toEqual(['shapes', 'build', 'fit'])
+    expect(elementsOf(plain.doc).map((e) => e.id)).toEqual(['disc_fill', 'disc_outline', 'square_fill'])
+    expect(elementsOf(plain.doc)[0].geometry.kind).toBe('path')
+
+    const corrected = rebuildWithFixes(image, traced, answers, [
+      { element: 'disc_fill', fix: 'ellipse', other: null, note: '' },
+      { element: 'disc_outline', fix: 'delete', other: null, note: '' },
+    ])
+    expect(elementsOf(corrected.doc).map((e) => e.id)).toEqual(['disc_fill', 'square_fill'])
+    expect(elementsOf(corrected.doc)[0].geometry.kind).toBe('ellipse')
+    expect(corrected.difference).toBeGreaterThan(0)
+  })
+
+  it('can drop a part the builder made itself, which is in no description', () => {
+    const made = buildRebuild({ map: map(), scene, fixes: [{ element: 'disc_outline', fix: 'delete', other: null, note: '' }, { element: 'no_such_part', fix: 'delete', other: null, note: '' }] })
+    expect(elementsOf(made.doc).map((e) => e.id)).toEqual(['disc_fill', 'square_fill'])
+  })
+
+  it('has Claude turn a note into corrections, naming only parts that exist', async () => {
+    const doc = rebuildWithFixes(image, traced, answers, []).doc
+    const asked: Question[] = []
+    const ask: Ask = async (q) => {
+      asked.push(q)
+      return '{"fixes":[{"element":"disc_outline","fix":"thinner","other":null,"note":"Makes the ring finer."},{"element":"moon_fill","fix":"delete","other":null,"note":"No such part."}]}'
+    }
+    const { value, problems } = await fixesFromNote(image, doc, 'The ring round the disc is "too heavy".', ask)
+    expect(asked).toHaveLength(1)
+    expect(asked[0].step).toBe('feedback')
+    expect(asked[0].pictures).toHaveLength(1)
+    expect(asked[0].text).toContain("The ring round the disc is 'too heavy'.")
+    expect(asked[0].text).toContain('disc_outline [back] stroke')
+    expect(value).toEqual([{ element: 'disc_outline', fix: 'thinner', other: null, note: 'Makes the ring finer.' }])
+    expect(problems).toHaveLength(1)
+  })
+})
+

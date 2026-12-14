@@ -2,7 +2,7 @@ import { useState, type ReactNode } from 'react'
 import { looksLikeKey } from '../../ai/key'
 import { costOf, MODELS } from '../../ai/models'
 import type { RebuildStep } from '../../engine'
-import { claudeAccess, REBUILD_STEP_LABELS, showingRebuild, useStudio } from '../store'
+import { claudeAccess, describeCorrection, REBUILD_STEP_LABELS, showingRebuild, useStudio } from '../store'
 import { downloadText } from './ExportDialog'
 
 const STEPS: RebuildStep[] = ['shapes', 'scene', 'lines', 'forms', 'build', 'fit', 'review', 'apply']
@@ -121,6 +121,8 @@ export function RebuildPanel() {
         {rebuild.status === 'cancelled' && <p className="text-muted">Cancelled. Anything already sent to Claude still counts.</p>}
       </Section>
 
+      {rebuild.outcome && <CorrectionsSection />}
+
       {rebuild.outcome && (
         <Section title="Result">
           <p>
@@ -171,6 +173,64 @@ export function RebuildPanel() {
         </Section>
       )}
     </aside>
+  )
+}
+
+/** The user's say on the result: corrections picked on parts, and a note in words for Claude to read. */
+function CorrectionsSection() {
+  const corrections = useStudio((s) => s.corrections)
+  const applied = useStudio((s) => s.correctionsApplied)
+  const note = useStudio((s) => s.feedbackNote)
+  const running = useStudio((s) => s.rebuild.status === 'running')
+  const canAsk = useStudio((s) => claudeAccess(s) !== null)
+  const remove = useStudio((s) => s.removeCorrection)
+  const apply = useStudio((s) => s.applyCorrections)
+  const set = useStudio((s) => s.set)
+  const waiting = applied < 0 || corrections.length > applied
+  const hasNote = note.trim() !== ''
+  return (
+    <Section title="Corrections">
+      <p className="text-muted">
+        Say what is wrong and the drawing is built again with it put right. Pick a part in the list on the right and choose a correction, or
+        describe the problem below.
+      </p>
+      {corrections.length > 0 && (
+        <ul className="flex flex-col gap-1" aria-label="Corrections">
+          {corrections.map((fix, k) => (
+            <li key={`${fix.element}-${fix.fix}-${fix.other ?? ''}`} className="flex items-start gap-2">
+              <span className="min-w-0 flex-1">
+                {describeCorrection(fix)}
+                {applied >= 0 && k < applied ? '' : <span className="text-muted"> (not applied yet)</span>}
+              </span>
+              <button disabled={running} onClick={() => remove(k)} aria-label={`Drop: ${describeCorrection(fix)}`} className="shrink-0 rounded px-1 text-muted hover:bg-raised hover:text-ink disabled:opacity-50">
+                ×
+              </button>
+            </li>
+          ))}
+        </ul>
+      )}
+      <textarea
+        value={note}
+        disabled={running}
+        onChange={(event) => set({ feedbackNote: event.target.value })}
+        rows={3}
+        placeholder="For example: the collar flaps are missing; the outline of the hand is too heavy."
+        aria-label="What is wrong with the result"
+        className="rounded border border-line bg-surround px-2 py-1"
+      />
+      {hasNote && !canAsk && <p className="text-muted">Reading a note needs Claude: sign in to Claude Code or enter an API key above.</p>}
+      <button
+        onClick={apply}
+        disabled={running || (!waiting && !hasNote) || (hasNote && !canAsk)}
+        className="self-start rounded border border-line px-3 py-1.5 hover:bg-raised disabled:cursor-not-allowed disabled:opacity-50"
+      >
+        Apply corrections
+      </button>
+      <p className="text-muted">
+        Picked corrections use the answers Claude already gave, so nothing is asked again. A note is read by Claude once. Either way the drawing
+        is built and fitted again, which takes a minute or two.
+      </p>
+    </Section>
   )
 }
 

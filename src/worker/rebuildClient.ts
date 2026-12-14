@@ -1,19 +1,35 @@
-import type { RasterImage, RebuildStep, VectorDocument } from '../engine'
+import type { Fix, RasterImage, RebuildDocument, RebuildStep, VectorDocument } from '../engine'
 import type { Usage } from '../ai/models'
 import { Cancelled } from './client'
-import type { FromRebuildWorker, RebuildOutcome, ToRebuildWorker } from './rebuildProtocol'
+import type { ClaudeAccess, FromRebuildWorker, RebuildOutcome, Refined, ToRebuildWorker } from './rebuildProtocol'
 
-export type ClaudeAccess = ToRebuildWorker['access']
+export type { ClaudeAccess } from './rebuildProtocol'
 
-export interface RebuildRequest {
+interface Progress {
+  onStep: (step: RebuildStep) => void
+  onUsage: (usage: Usage) => void
+}
+
+export interface RebuildRequest extends Progress {
   image: RasterImage
   traced: VectorDocument
   access: ClaudeAccess
   model: string
   review: boolean
   attempts: number
-  onStep: (step: RebuildStep) => void
-  onUsage: (usage: Usage) => void
+}
+
+export interface RefineRequest extends Progress {
+  image: RasterImage
+  traced: VectorDocument
+  /** The rebuild being corrected. */
+  outcome: RebuildOutcome
+  /** Every correction wanted, including those the review made. */
+  fixes: Fix[]
+  note: string
+  current: RebuildDocument
+  access: ClaudeAccess | null
+  model: string
 }
 
 /**
@@ -31,6 +47,21 @@ export class Rebuilder {
   }
 
   run(request: RebuildRequest): Promise<RebuildOutcome> {
+    const { image, traced, access, model, review, attempts } = request
+    return this.start<RebuildOutcome>(request, (jobId) => ({ type: 'run', jobId, width: image.width, height: image.height, data: image.data, traced, access, model, review, attempts }), 'result')
+  }
+
+  /** Builds again from the answers already given, with corrections. Claude is asked only if there is a note. */
+  refine(request: RefineRequest): Promise<Refined> {
+    const { image, traced, outcome, fixes, note, current, access, model } = request
+    return this.start<Refined>(
+      request,
+      (jobId) => ({ type: 'refine', jobId, width: image.width, height: image.height, data: image.data, traced, scene: outcome.scene, lines: outcome.lines, forms: outcome.forms, fixes, note, current, access, model }),
+      'refined',
+    )
+  }
+
+  private start<T>(progress: Progress, message: (jobId: number) => ToRebuildWorker, done: 'result' | 'refined'): Promise<T> {
     this.cancel()
     const worker = new Worker(new URL('./rebuild.worker.ts', import.meta.url), { type: 'module' })
     this.worker = worker
@@ -43,25 +74,23 @@ export class Rebuilder {
         if (this.worker === worker) this.worker = null
       }
       worker.onmessage = (event: MessageEvent<FromRebuildWorker>) => {
-        const message = event.data
-        if (message.jobId !== jobId) return
-        if (message.type === 'step') request.onStep(message.step)
-        else if (message.type === 'usage') request.onUsage(message.usage)
-        else if (message.type === 'result') {
+        const reply = event.data
+        if (reply.jobId !== jobId) return
+        if (reply.type === 'step') progress.onStep(reply.step)
+        else if (reply.type === 'usage') progress.onUsage(reply.usage)
+        else if (reply.type === 'error') {
           finish()
-          resolve(message.result)
-        } else {
+          reject(new Error(reply.message))
+        } else if (reply.type === done) {
           finish()
-          reject(new Error(message.message))
+          resolve(reply.result as T)
         }
       }
       worker.onerror = (event) => {
         finish()
         reject(new Error(event.message || 'The rebuild stopped unexpectedly.'))
       }
-      const { image, traced, access, model, review, attempts } = request
-      const message: ToRebuildWorker = { type: 'run', jobId, width: image.width, height: image.height, data: image.data, traced, access, model, review, attempts }
-      worker.postMessage(message)
+      worker.postMessage(message(jobId))
     })
   }
 

@@ -5,19 +5,19 @@
  * The engine does not know how a model is reached. The caller supplies `ask`.
  */
 import type { RasterImage, VectorDocument } from '../model/document'
-import { parseFixes, parseForms, parseLines, parseScene, type Fix, type LineSpec, type Scene } from './answers'
+import { parseFixes, parseForms, parseLines, parseScene, type Fix, type LineSpec, type Parsed, type Scene } from './answers'
 import { buildRebuild } from './build'
 import { checkScene } from './check'
 import { describeShapes, type Picture } from './describe'
 import { fitToPicture, type FitReport, type Form } from './fit'
 import { elementsOf, type RebuildDocument } from './model'
-import { formsPrompt, linesPrompt, reviewPrompt, scenePrompt, systemPrompt } from './prompts'
+import { feedbackPrompt, formsPrompt, linesPrompt, reviewPrompt, scenePrompt, systemPrompt } from './prompts'
 import { fillMask, strokeMask, ellipsePath } from './raster'
 import { buildShapeMap, splitAtNecks } from './shapeMap'
 
 export interface Question {
   /** Which step is asking, for progress display and for caching answers. */
-  step: 'scene' | 'lines' | 'forms' | 'review'
+  step: 'scene' | 'lines' | 'forms' | 'review' | 'feedback'
   /** Unique within a run: the step, plus which attempt and whether it is a second try. For keeping answers. */
   key: string
   system: string
@@ -194,6 +194,44 @@ export function pictureDifference(doc: RebuildDocument, image: RasterImage): num
     for (let c = 0; c < 3; c++) sum += Math.abs(drawn.data[p + c] - (image.data[p + c] * alpha + 255 * (1 - alpha)))
   }
   return n ? sum / ((n / 4) * 3) : 0
+}
+
+/** The answers a rebuild was built from: enough to build it again with corrections, without asking anew. */
+export interface Answers {
+  scene: Scene
+  lines: LineSpec[]
+  forms: ReadonlyMap<string, Form>
+}
+
+export interface Rebuilt {
+  doc: RebuildDocument
+  fit: FitReport
+  difference: number
+  notes: string[]
+}
+
+/**
+ * Builds the drawing again from answers already given, with corrections applied. No
+ * model is asked. `fixes` is every correction wanted, not just the new ones.
+ */
+export function rebuildWithFixes(image: RasterImage, traced: VectorDocument, answers: Answers, fixes: Fix[], onStep?: (step: RebuildStep) => void): Rebuilt {
+  onStep?.('shapes')
+  const map = buildShapeMap(traced, image)
+  splitAtNecks(map, image)
+  onStep?.('build')
+  const built = buildRebuild({ map, scene: answers.scene, lines: answers.lines, fixes })
+  onStep?.('fit')
+  const forms = new Map(answers.forms)
+  for (const f of fixes) if (f.fix === 'free_form') forms.set(f.element, 'cornered')
+  const fitted = fitToPicture(built.doc, image, { forms, forceEllipse: new Set(fixes.filter((f) => f.fix === 'ellipse').map((f) => f.element)) })
+  return { doc: fitted.doc, fit: fitted.report, difference: pictureDifference(fitted.doc, image), notes: built.notes }
+}
+
+/** Asks the model to turn a person's note about the result into fixes. */
+export async function fixesFromNote(image: RasterImage, doc: RebuildDocument, note: string, ask: Ask): Promise<Parsed<Fix[]>> {
+  const pictures = reviewPictures(doc, image)
+  const reply = await ask({ step: 'feedback', key: 'feedback', system: systemPrompt(), pictures, text: feedbackPrompt(elementListing(doc), note, pictures.length) })
+  return parseFixes(reply, new Set(elementsOf(doc).map((e) => e.id)))
 }
 
 const message = (error: unknown) => (error instanceof Error ? error.message : String(error))

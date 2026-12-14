@@ -26,7 +26,7 @@ let reject = false
 let claudeCode = false
 const localRequests: { step: string; model: string; images: number; marked: boolean }[] = []
 
-const stepOf = (text: string) => (text.includes('solid objects in space') ? 'scene' : text.includes('DETAIL lines') ? 'lines' : text.includes('basic form') ? 'forms' : 'review')
+const stepOf = (text: string) => (text.includes('The person using the tool') ? 'feedback' : text.includes('solid objects in space') ? 'scene' : text.includes('DETAIL lines') ? 'lines' : text.includes('basic form') ? 'forms' : 'review')
 
 /** What the stand-in answers to each question. */
 function replyTo(step: string, text: string): string {
@@ -45,6 +45,8 @@ function replyTo(step: string, text: string): string {
     })
   } else if (step === 'forms') {
     reply = '{"shapes":[{"name":"disc_fill","form":"ellipse"},{"name":"square_fill","form":"cornered"}]}'
+  } else if (step === 'feedback') {
+    reply = '{"fixes":[{"element":"disc_outline","fix":"delete","other":null,"note":"Removes the ring."}]}'
   } else if (step === 'review') {
     reply = '{"fixes":[{"element":"square_fill","fix":"cannot_fix","other":null,"note":"Its corners are slightly rounded."}]}'
   }
@@ -190,6 +192,38 @@ describe('AI rebuild in the app', () => {
     await page.getByRole('radio', { name: 'AI rebuild' }).click()
     await page.getByRole('heading', { name: 'Parts' }).waitFor()
     expect(requests.length).toBe(before)
+    expect(pageErrors).toEqual([])
+  }, TIMEOUT)
+
+  it('applies a correction picked on a part without asking Claude, and one written as a note with a single question', async () => {
+    // Pick the square in the parts list and ask for it to be removed.
+    await page.getByRole('button', { name: /square fill/ }).click()
+    await page.getByLabel('Correction for square fill').selectOption('delete')
+    await page.getByRole('button', { name: 'Add to corrections' }).click()
+    await page.getByText('Remove square fill').waitFor()
+    expect(await page.getByText('(not applied yet)').count()).toBe(1)
+    const before = requests.length
+    await page.getByRole('button', { name: 'Apply corrections' }).click()
+    await page.getByText('(not applied yet)').waitFor({ state: 'detached', timeout: TIMEOUT })
+    expect(requests.length).toBe(before)
+    expect(await page.getByRole('checkbox', { name: 'Show square fill' }).count()).toBe(0)
+
+    // Describe a second problem in words: one question to Claude, then another rebuild.
+    await page.getByLabel('What is wrong with the result').fill('The ring round the disc should go.')
+    await page.getByRole('button', { name: 'Apply corrections' }).click()
+    await page.getByText('Remove disc outline').waitFor({ timeout: TIMEOUT })
+    expect(requests.slice(before).map((r) => r.step)).toEqual(['feedback'])
+    expect(await page.getByLabel('What is wrong with the result').inputValue()).toBe('')
+    const [download] = await Promise.all([page.waitForEvent('download'), page.getByRole('button', { name: 'Download SVG' }).click()])
+    const svg = readFileSync(await download.path(), 'utf8')
+    expect(svg).toContain('disc_fill')
+    expect(svg).not.toContain('square_fill')
+    expect(svg).not.toContain('disc_outline')
+
+    // Dropping a correction and applying again brings the part back.
+    await page.getByRole('button', { name: 'Drop: Remove square fill' }).click()
+    await page.getByRole('button', { name: 'Apply corrections' }).click()
+    await page.getByRole('checkbox', { name: 'Show square fill' }).waitFor({ timeout: TIMEOUT })
     expect(pageErrors).toEqual([])
   }, TIMEOUT)
 

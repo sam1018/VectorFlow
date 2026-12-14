@@ -1,5 +1,5 @@
 import { create } from 'zustand'
-import { documentStats, PRESETS, toVectorDocument, type Params, type Recommendation, type RebuildStep, type RGBA, type Similarity, type StageId, type VectorDocument, type VectorResult } from '../engine'
+import { documentStats, PRESETS, toVectorDocument, type Fix, type Params, type Recommendation, type RebuildStep, type RGBA, type Similarity, type StageId, type VectorDocument, type VectorResult } from '../engine'
 import { forgetKey, loadKey, saveKey } from '../ai/key'
 import { localStatus, type LocalStatus } from '../ai/local'
 import { DEFAULT_MODEL, type Usage } from '../ai/models'
@@ -133,7 +133,16 @@ interface State {
   rebuildReview: boolean
   /** Describe and build this many times and keep the closest; Claude's answers vary from run to run. */
   rebuildAttempts: number
+  /** The user's corrections to the current rebuild: every one wanted, applied or not yet. */
+  corrections: Fix[]
+  /** How many of `corrections`, from the start of the list, the drawing on screen already has. */
+  correctionsApplied: number
+  /** What the user has written about the result, for Claude to turn into corrections. */
+  feedbackNote: string
 
+  addCorrection(fix: Fix): void
+  removeCorrection(index: number): void
+  applyCorrections(): void
   setTab(tab: 'trace' | 'rebuild'): void
   setKey(key: string, remember: boolean): void
   forgetKey(): void
@@ -261,6 +270,9 @@ export const useStudio = create<State>((set, get) => {
   rebuildModel: DEFAULT_MODEL,
   rebuildReview: true,
   rebuildAttempts: 1,
+  corrections: [],
+  correctionsApplied: 0,
+  feedbackNote: '',
 
   setTab(tab) {
     const { rebuild, result, traceResult } = get()
@@ -302,8 +314,60 @@ export const useStudio = create<State>((set, get) => {
       .then((outcome) => {
         const doc = toVectorDocument(outcome.doc)
         const result: VectorResult = { doc, stats: documentStats(doc), maxFitError: 0, timings: { denoise: 0, segment: 0, fills: 0, planarMap: 0, fit: 0, assemble: 0 } }
-        set({ rebuild: { ...get().rebuild, status: 'done', step: null, outcome, result, elapsed: performance.now() - started } })
+        set({ rebuild: { ...get().rebuild, status: 'done', step: null, outcome, result, elapsed: performance.now() - started }, corrections: [], correctionsApplied: 0, feedbackNote: '' })
         if (get().tab === 'rebuild') commit({ result, edits: {}, selected: null, lostEdits: 0 })
+      })
+      .catch((error: unknown) => {
+        if (error instanceof Cancelled) return
+        set({ rebuild: { ...get().rebuild, status: 'failed', step: null, error: error instanceof Error ? error.message : String(error) } })
+      })
+  },
+
+  addCorrection(fix) {
+    const same = (a: Fix) => a.element === fix.element && a.fix === fix.fix && a.other === fix.other
+    if (!get().corrections.some(same)) set({ corrections: [...get().corrections, fix] })
+  },
+
+  removeCorrection(index) {
+    const { corrections, correctionsApplied } = get()
+    // Taking out one the drawing already has means everything must be applied afresh.
+    set({ corrections: corrections.filter((_, k) => k !== index), correctionsApplied: index < correctionsApplied ? -1 : correctionsApplied })
+  },
+
+  applyCorrections() {
+    const { source, traceResult, rebuild, corrections, feedbackNote, rebuildModel } = get()
+    const outcome = rebuild.outcome
+    if (!source || !traceResult || !outcome) return
+    const access = claudeAccess(get())
+    const started = performance.now()
+    set({ rebuild: { ...rebuild, status: 'running', step: null, error: null, usage: { inputTokens: 0, outputTokens: 0 } } })
+    // What the review changed stays; the user's corrections come after it.
+    const reviewed = outcome.fixes.filter((f) => f.fix !== 'cannot_fix')
+    rebuilder
+      .refine({
+        image: source.image,
+        traced: traceResult.doc,
+        outcome,
+        fixes: [...reviewed, ...corrections],
+        note: feedbackNote,
+        current: outcome.doc,
+        access,
+        model: rebuildModel,
+        onStep: (step) => set({ rebuild: { ...get().rebuild, step } }),
+        onUsage: (usage) => set({ rebuild: { ...get().rebuild, usage } }),
+      })
+      .then((refined) => {
+        const doc = toVectorDocument(refined.doc)
+        const result: VectorResult = { doc, stats: documentStats(doc), maxFitError: 0, timings: { denoise: 0, segment: 0, fills: 0, planarMap: 0, fit: 0, assemble: 0 } }
+        const wasShown = showingRebuild(get())
+        const all = [...corrections, ...refined.fromNote]
+        set({
+          rebuild: { ...get().rebuild, status: 'done', step: null, result, elapsed: performance.now() - started, outcome: { ...outcome, doc: refined.doc, fit: refined.fit, difference: refined.difference, notes: refined.notes } },
+          corrections: all,
+          correctionsApplied: all.length,
+          feedbackNote: '',
+        })
+        if (wasShown || get().tab === 'rebuild') commit({ result, edits: {}, selected: null, lostEdits: 0 })
       })
       .catch((error: unknown) => {
         if (error instanceof Cancelled) return
@@ -325,6 +389,9 @@ export const useStudio = create<State>((set, get) => {
       // Snapshots belong to the image they were made from, and so does a rebuild.
       set({
         rebuild: NO_REBUILD,
+        corrections: [],
+        correctionsApplied: 0,
+        feedbackNote: '',
         traceResult: null,
         source,
         openError: null,
@@ -546,4 +613,28 @@ export const REBUILD_STEP_LABELS: Record<RebuildStep, string> = {
   fit: 'Fitting it to the picture',
   review: 'Asking for a review of the result',
   apply: 'Applying the review',
+}
+
+/** A correction in words, for lists and buttons. */
+export function describeCorrection(fix: Fix): string {
+  const part = fix.element.replace(/_/g, ' ')
+  const other = fix.other?.replace(/_/g, ' ')
+  switch (fix.fix) {
+    case 'delete':
+      return `Remove ${part}`
+    case 'ellipse':
+      return `Draw ${part} as an ellipse`
+    case 'free_form':
+      return `Let ${part} follow its real outline`
+    case 'thinner':
+      return `Make ${part} a finer line`
+    case 'in_front_of':
+      return `Put ${part} in front of ${other}`
+    case 'behind':
+      return `Put ${part} behind ${other}`
+    case 'part_of':
+      return `Draw ${part} as part of ${other}`
+    default:
+      return `${part}: ${fix.note}`
+  }
 }

@@ -93,6 +93,34 @@ Reply with JSON only, no prose and no code fence:
 }
 
 /**
+ * Turning what a person says about the result into fixes. Shown: the same side-by-side
+ * pictures as a review.
+ */
+export function feedbackPrompt(listing: string, note: string, crops: number): string {
+  return `${crops === 1 ? 'The image shows a drawing' : `Each of the ${crops} images shows part of a drawing`} twice: the ORIGINAL on the left and a vector REBUILT version on the right. The rebuilt version is made of these named elements, listed from back to front:
+
+${listing}
+
+The person using the tool has looked at the rebuilt version and says:
+
+"${note.replace(/"/g, "'")}"
+
+Work out which elements they mean and report what should change, as fixes. Report only what addresses their words; do not add defects of your own. Choose "fix" from this list only:
+- "free_form": the element was drawn as an ellipse (or forced smooth) but should follow its real outline.
+- "ellipse": the element should be a plain ellipse.
+- "delete": the element should not be drawn at all.
+- "in_front_of": the element should be stacked in front of the element named in "other".
+- "behind": the element should be stacked behind the element named in "other".
+- "thinner": the stroke should be the finer line weight.
+- "part_of": the element is not a separate object; it and its details should be drawn on the object named in "other" and share that object's outline. Give the fill element of the part.
+- "cannot_fix": what they ask for cannot be done with the fixes above; say why in "note".
+Use element names exactly as listed. "note" is one short sentence saying what the fix does, in plain words.
+
+Reply with JSON only, no prose and no code fence:
+{"fixes":[{"element":"ear_fill","fix":"part_of","other":"face_fill","note":"..."}]}`
+}
+
+/**
  * A review of the rebuilt drawing. Shown: `crops` pictures, each with the original on
  * the left and the rebuilt version on the right. `listing` is one line per element,
  * back to front.

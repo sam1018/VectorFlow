@@ -1,5 +1,5 @@
-import { useEffect, useMemo, type ReactNode } from 'react'
-import { documentStats, type Gradient, type RGBA, type Shape } from '../../engine'
+import { useEffect, useMemo, useState, type ReactNode } from 'react'
+import { documentStats, type FixKind, type Gradient, type RGBA, type Shape } from '../../engine'
 import { measureSimilarity } from '../quality'
 import { useShownDocument, useShownSvg } from '../shown'
 import { showingRebuild, useStudio, type Snapshot } from '../store'
@@ -69,6 +69,7 @@ export function Inspector() {
   }, [doc])
   const shownSnapshot = snapshots.find((s) => s.result === result && s.edits === edits && s.hideBackground === hideBackground)
 
+  const fillNames = useMemo(() => (doc ? doc.shapes.map((shape) => shape.id).filter((id) => id.endsWith('_fill')) : []), [doc])
   // The list of parts or shapes. An AI rebuild's parts are what it is for, so there the list
   // comes first and takes most of the panel; a trace's numbered shapes stay at the end.
   const list = doc && (
@@ -89,6 +90,7 @@ export function Inspector() {
                 onSelect={() => set({ selected: selected === shape.id ? null : shape.id })}
                 onToggle={(visible) => editShape(shape.id, { visible })}
                 onColor={(color) => editShape(shape.id, { color })}
+                correct={rebuilt ? <CorrectPart id={shape.id} stroked={shape.stroke !== undefined} others={fillNames.filter((n) => n !== shape.id)} /> : null}
               />
             ))}
           </ul>
@@ -223,6 +225,8 @@ function ShapeRow(props: {
   onSelect(): void
   onToggle(visible: boolean): void
   onColor(color: RGBA): void
+  /** Controls for correcting this part of an AI rebuild, when there are any. */
+  correct?: ReactNode
 }) {
   const { shape, gradient } = props
   const anchors = shape.subpaths.reduce((sum, sub) => sum + sub.segs.length + (sub.closed === false ? 1 : 0), 0)
@@ -244,6 +248,7 @@ function ShapeRow(props: {
       </div>
       {props.selected && (
         <div className="flex flex-col gap-1.5 px-3 pb-2 pl-9 text-muted">
+          {props.correct}
           {flat && (
             <label className="flex items-center gap-2">
               <input
@@ -325,3 +330,51 @@ function Row({ label, value, wrap }: { label: string; value: string; wrap?: bool
   )
 }
 
+
+const CORRECTIONS: { fix: FixKind; label: string; needsOther?: boolean; strokeOnly?: boolean; fillOnly?: boolean }[] = [
+  { fix: 'delete', label: 'Remove it' },
+  { fix: 'ellipse', label: 'Draw it as an ellipse', fillOnly: true },
+  { fix: 'free_form', label: 'Follow its real outline', fillOnly: true },
+  { fix: 'thinner', label: 'Make it a finer line', strokeOnly: true },
+  { fix: 'in_front_of', label: 'Put it in front of…', needsOther: true },
+  { fix: 'behind', label: 'Put it behind…', needsOther: true },
+  { fix: 'part_of', label: 'It is part of…', needsOther: true, fillOnly: true },
+]
+
+/** Lets the user say what is wrong with one part of an AI rebuild. The change is queued, not made at once. */
+function CorrectPart({ id, stroked, others }: { id: string; stroked: boolean; others: string[] }) {
+  const add = useStudio((s) => s.addCorrection)
+  const [fix, setFix] = useState<FixKind>('delete')
+  const [other, setOther] = useState('')
+  const choices = CORRECTIONS.filter((c) => (stroked ? !c.fillOnly : !c.strokeOnly))
+  const chosen = choices.find((c) => c.fix === fix) ?? choices[0]
+  const target = chosen.needsOther ? other || others[0] : null
+  return (
+    <div className="flex flex-col gap-1.5 border-t border-line pt-1.5">
+      <span className="text-ink">Correct this part</span>
+      <select value={chosen.fix} onChange={(event) => setFix(event.target.value as FixKind)} aria-label={`Correction for ${id.replace(/_/g, ' ')}`} className="rounded border border-line bg-surround px-1 py-0.5">
+        {choices.map((c) => (
+          <option key={c.fix} value={c.fix}>
+            {c.label}
+          </option>
+        ))}
+      </select>
+      {chosen.needsOther && (
+        <select value={target ?? ''} onChange={(event) => setOther(event.target.value)} aria-label="The other part" className="rounded border border-line bg-surround px-1 py-0.5">
+          {others.map((name) => (
+            <option key={name} value={name}>
+              {name.replace(/_/g, ' ')}
+            </option>
+          ))}
+        </select>
+      )}
+      <button
+        disabled={chosen.needsOther && !target}
+        onClick={() => add({ element: id, fix: chosen.fix, other: target ?? null, note: '' })}
+        className="self-start rounded border border-line px-2 py-0.5 text-ink hover:bg-raised disabled:opacity-50"
+      >
+        Add to corrections
+      </button>
+    </div>
+  )
+}

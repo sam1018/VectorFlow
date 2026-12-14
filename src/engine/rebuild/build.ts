@@ -46,11 +46,17 @@ export function buildRebuild(input: BuildInput): BuildResult {
 
   // ---- Fixes from a review -------------------------------------------------------
   const thinner = new Set<string>()
+  /** Parts to leave out that are not in the description: ones the builder makes itself. */
+  const dropped = new Set<string>()
   const inFrontOf: [string, string][] = []
   for (const fix of input.fixes ?? []) {
     const e = find(fix.element)
     const other = find(fix.other)
-    if (!e) continue
+    if (!e) {
+      if (fix.fix === 'delete') dropped.add(fix.element)
+      if (fix.fix === 'thinner') thinner.add(fix.element)
+      continue
+    }
     if (fix.fix === 'part_of' && other && e.role === 'fill' && other.role === 'fill') {
       for (const child of elements) {
         if (child.of !== e.name) continue
@@ -448,6 +454,7 @@ export function buildRebuild(input: BuildInput): BuildResult {
   const anchors = (paths: Subpath[]) => paths.reduce((sum, sp) => sum + sp.segs.length + (sp.closed === false ? 1 : 0), 0)
   const push = (e: Element, id: string, role: Role, paths: Subpath[], strokeWidth?: number, shares?: string, color?: RGBA) => {
     const element: RebuildElement = { id, role, of: role === 'fill' ? null : e.role === 'fill' ? e.name : e.of, color: color ?? colorOf(e), geometry: { kind: 'path', subpaths: paths } }
+    if (dropped.has(id)) return
     if (strokeWidth !== undefined) element.stroke = { width: strokeWidth }
     if (shares) element.shares = shares
     drawn.push({ element, group: e.group, anchors: anchors(paths) })

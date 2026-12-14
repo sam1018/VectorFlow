@@ -1,14 +1,15 @@
 # VectorFlow Studio
 
-An intelligent raster-to-vector reconstruction studio. VectorFlow aims to turn raster images (PNG, JPG, WebP) into clean, lightweight, editable SVG, by reconstructing the underlying shapes and gradients of an image instead of tracing its pixels.
+An intelligent raster-to-vector reconstruction studio. VectorFlow turns raster images (PNG, JPG, WebP) into clean, lightweight, editable SVG, by reconstructing the underlying shapes and gradients of an image instead of tracing its pixels.
 
-> **Status: all six planned milestones are complete.** The studio opens an image, chooses settings for it, traces it in well under a second at typical sizes, and lets you adjust, compare, inspect and export. See [what is and is not built](docs/architecture.md#where-v1-stands).
->
-> An **AI rebuild** mode has been added since. It is newer and less proven than tracing: it was developed on one drawing and checked on two more. See [its results and weaknesses](docs/architecture.md#after-v1-ai-rebuild).
+The studio has two modes:
+
+- **Trace** opens an image, chooses settings for it, traces it in well under a second at typical sizes, and lets you adjust, compare, inspect and export. See [what is and is not built](docs/architecture.md#where-v1-stands).
+- **AI rebuild** redraws the image as named, stacked parts, with help from Claude. It is less proven than tracing: it has been tested on three drawings. See [its results and weaknesses](docs/architecture.md#after-v1-ai-rebuild).
 
 ## Why
 
-Conventional tracing tools tend to produce too many anchor points, jagged curves, fragmented colour regions, and gradients broken into stepped bands. VectorFlow is meant to prioritise:
+Conventional tracing tools tend to produce too many anchor points, jagged curves, fragmented colour regions, and gradients broken into stepped bands. VectorFlow prioritises:
 
 - Smooth Bézier curves with as few anchor points as the shape actually needs.
 - Coherent colour regions with clean shared boundaries.
@@ -18,7 +19,7 @@ Conventional tracing tools tend to produce too many anchor points, jagged curves
 
 ## Pipeline
 
-All five stages exist in the engine.
+A trace runs through five stages.
 
 1. **Analysis and preprocessing**: edge-preserving filtering, alpha handling, perceptual colour space (Oklab).
 2. **Region segmentation**: spatially aware, gradient-aware grouping of pixels into meaningful regions.
@@ -101,5 +102,5 @@ npx tsx tests/harness/rebuild.ts data/cartoon-robot.png   # run an AI rebuild fr
 
 ## Documentation
 
-- [Architecture](docs/architecture.md): the engineering decisions, pipeline design, v1 scope, and acceptance criteria, and what has been added since, including the AI rebuild.
+- [Architecture](docs/architecture.md): the engineering decisions, the tracing pipeline, the AI rebuild, acceptance criteria and measured results.
 - [Design brief](docs/design-brief.md): the original product requirements and full long-term vision.
